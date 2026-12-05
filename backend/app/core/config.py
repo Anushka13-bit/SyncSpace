@@ -14,6 +14,10 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173"
 
     redis_url: str = "redis://localhost:6379"
+    presence_backend: str = "auto"
+    presence_ttl_seconds: int = 45
+    presence_heartbeat_interval_seconds: int = 15
+    presence_sweep_interval_seconds: int = 5
     supabase_url: str = ""
     supabase_anon_key: str = ""
     supabase_service_role_key: str = ""

@@ -12,6 +12,7 @@ import {
   revokeWorkspaceInvitation,
   updateMemberRole,
 } from "../lib/api";
+import { WorkspaceChat } from "../components/WorkspaceChat";
 import type {
   AssignableRole,
   Workspace,
@@ -242,6 +243,14 @@ export function WorkspaceDetailPage() {
             </button>
           </form>
         </section>
+      )}
+
+      {accessToken && user && (
+        <WorkspaceChat
+          workspaceId={workspace.id}
+          accessToken={accessToken}
+          currentUserId={user.id}
+        />
       )}
 
       <section className="rounded-xl border border-slate-800 bg-slate-900 p-6">

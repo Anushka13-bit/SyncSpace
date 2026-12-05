@@ -1,5 +1,6 @@
 import type {
   AssignableRole,
+  ChatMessage,
   UserProfile,
   Workspace,
   WorkspaceInvitation,
@@ -162,6 +163,47 @@ export const createWorkspaceInvitation = (
       body: JSON.stringify({ email, role }),
     }
   );
+
+export const listChatMessages = (
+  token: string,
+  workspaceId: string,
+  params: { limit?: number; afterId?: string; beforeId?: string } = {}
+) => {
+  const search = new URLSearchParams();
+  if (params.limit) search.set("limit", String(params.limit));
+  if (params.afterId) search.set("after_id", params.afterId);
+  if (params.beforeId) search.set("before_id", params.beforeId);
+  const suffix = search.toString() ? `?${search.toString()}` : "";
+  return apiFetch<ChatMessage[]>(
+    `/api/workspaces/${workspaceId}/messages${suffix}`,
+    token
+  );
+};
+
+export const sendChatMessage = (
+  token: string,
+  workspaceId: string,
+  content: string,
+  clientMessageId: string
+) =>
+  apiFetch<ChatMessage>(`/api/workspaces/${workspaceId}/messages`, token, {
+    method: "POST",
+    body: JSON.stringify({
+      content,
+      client_message_id: clientMessageId,
+    }),
+  });
+
+export function workspaceChatSocketUrl(
+  workspaceId: string,
+  accessToken: string,
+  afterId?: string | null
+): string {
+  const wsBase = API_BASE_URL.replace(/^http/i, "ws");
+  const params = new URLSearchParams({ token: accessToken });
+  if (afterId) params.set("after_id", afterId);
+  return `${wsBase}/ws/workspaces/${workspaceId}/chat?${params.toString()}`;
+}
 
 export const revokeWorkspaceInvitation = (
   token: string,

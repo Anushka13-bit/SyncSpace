@@ -2,7 +2,7 @@
 
 SyncSpace is a distributed, real-time collaborative development platform.
 
-> **Current status:** Phase 2 — Authentication, User Profiles, Workspaces, Roles, Invitations, and RLS Policies.
+> **Current status:** Phase 3 — Real-Time Workspace Chat (WebSockets, Redis Pub/Sub, persisted history). Collaborative document editing is intentionally not part of this phase.
 
 ## Architecture Overview
 
@@ -12,7 +12,7 @@ SyncSpace is a distributed, real-time collaborative development platform.
 │   TypeScript + Tailwind CSS   │
 │   http://localhost:5173       │
 └───────┬───────────────┬───────┘
-        │ REST          │ WebSocket (Yjs)
+        │ REST + Chat WS│ WebSocket (Yjs, later)
         ▼               ▼
 ┌──────────────┐ ┌──────────────────────────┐
 │ Main Backend │ │ Collaboration Server     │
@@ -28,6 +28,19 @@ SyncSpace is a distributed, real-time collaborative development platform.
       └───────────────────────┘      └──────────────────────┘
 ```
 
+### Workspace Chat: WebSocket lifecycle and Redis Pub/Sub
+
+Each workspace is its own chat room. A client opens `ws://localhost:8000/ws/workspaces/{id}/chat?token=<jwt>&after_id=<optional>`.
+
+1. **Connect.** FastAPI accepts the socket, verifies the Supabase JWT, then checks `workspace_members`. Non-members are closed with a policy-violation code.
+2. **Catch-up.** The server loads recent (or missed) PostgreSQL rows and sends `chat.ready`. The UI also fetches history over REST when the workspace page opens.
+3. **Live send.** A `chat.send` frame is validated, persisted to `chat_messages` (idempotent on `client_message_id`), then published to Redis channel `syncspace:chat:{workspace_id}`.
+4. **Fan-out.** Every FastAPI process runs a Redis subscriber. The originating instance does not special-case local sockets: Redis delivers the event to *all* subscribers, including itself. Each process then writes `chat.message` to the WebSockets it owns for that workspace. Users connected to different backend instances therefore see the same messages.
+5. **Disconnect / reconnect.** Closing unregisters the socket on that process only. The client retries with exponential backoff, heartbeats (`ping`/`pong`), and `after_id` so missed rows are replayed. If the socket is down, send falls back to `POST /api/workspaces/{id}/messages`, which still publishes through Redis.
+6. **Duplicates.** Retried sends reuse `client_message_id`. PostgreSQL has a unique index on `(workspace_id, sender_id, client_message_id)`; the API returns the original row, and the UI merges by server id.
+
+If Redis is down, the backend falls back to an in-process bus so a single instance still works.
+
 ### Services & Responsibilities
 
 | Directory | Stack | Responsibility |
@@ -40,7 +53,10 @@ SyncSpace is a distributed, real-time collaborative development platform.
 
 ### Database Migration (Supabase)
 
-Apply [001_phase2_auth_and_workspaces.sql](supabase/migrations/001_phase2_auth_and_workspaces.sql) in your Supabase SQL Editor (or via `supabase db push`) to create `profiles`, `workspaces`, `workspace_members`, `workspace_invitations`, triggers, and Row Level Security policies.
+Apply these in order in your Supabase SQL Editor (or via `supabase db push`):
+
+1. [001_phase2_auth_and_workspaces.sql](supabase/migrations/001_phase2_auth_and_workspaces.sql) — profiles, workspaces, members, invitations, RLS.
+2. [002_phase3_workspace_chat.sql](supabase/migrations/002_phase3_workspace_chat.sql) — `chat_messages`, history indexes, duplicate-message unique index, RLS.
 
 ### Running Tests
 

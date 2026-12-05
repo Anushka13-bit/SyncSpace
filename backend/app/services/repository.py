@@ -37,6 +37,27 @@ class DataRepository(Protocol):
     ) -> dict[str, Any]: ...
     def update_invitation_status(self, invitation_id: str, status: str) -> dict[str, Any]: ...
 
+    # Chat messages
+    def get_chat_message(self, message_id: str) -> dict[str, Any] | None: ...
+    def get_chat_message_by_client_id(
+        self, workspace_id: str, sender_id: str, client_message_id: str
+    ) -> dict[str, Any] | None: ...
+    def list_chat_messages(
+        self,
+        workspace_id: str,
+        *,
+        limit: int = 50,
+        after_id: str | None = None,
+        before_id: str | None = None,
+    ) -> list[dict[str, Any]]: ...
+    def create_chat_message(
+        self,
+        workspace_id: str,
+        sender_id: str,
+        content: str,
+        client_message_id: str | None = None,
+    ) -> dict[str, Any]: ...
+
 
 class SupabaseRepository:
     """Supabase PostgREST implementation of DataRepository using service-role access."""
@@ -237,3 +258,115 @@ class SupabaseRepository:
             .execute()
         )
         return res.data[0]
+
+    # --- Chat messages ---
+    def _hydrate_chat_message(self, row: dict[str, Any]) -> dict[str, Any]:
+        sender = row.get("sender") or {}
+        return {
+            "id": row["id"],
+            "workspace_id": row["workspace_id"],
+            "sender_id": row["sender_id"],
+            "sender_name": sender.get("username") or "unknown",
+            "client_message_id": row.get("client_message_id"),
+            "content": row["content"],
+            "created_at": row["created_at"],
+        }
+
+    def get_chat_message(self, message_id: str) -> dict[str, Any] | None:
+        res = (
+            self._client.table("chat_messages")
+            .select("id, workspace_id, sender_id, client_message_id, content, created_at, sender:profiles(username)")
+            .eq("id", message_id)
+            .limit(1)
+            .execute()
+        )
+        return self._hydrate_chat_message(res.data[0]) if res.data else None
+
+    def get_chat_message_by_client_id(
+        self, workspace_id: str, sender_id: str, client_message_id: str
+    ) -> dict[str, Any] | None:
+        res = (
+            self._client.table("chat_messages")
+            .select("id, workspace_id, sender_id, client_message_id, content, created_at, sender:profiles(username)")
+            .eq("workspace_id", workspace_id)
+            .eq("sender_id", sender_id)
+            .eq("client_message_id", client_message_id)
+            .limit(1)
+            .execute()
+        )
+        return self._hydrate_chat_message(res.data[0]) if res.data else None
+
+    def list_chat_messages(
+        self,
+        workspace_id: str,
+        *,
+        limit: int = 50,
+        after_id: str | None = None,
+        before_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        query = (
+            self._client.table("chat_messages")
+            .select("id, workspace_id, sender_id, client_message_id, content, created_at, sender:profiles(username)")
+            .eq("workspace_id", workspace_id)
+        )
+
+        if after_id:
+            after = self.get_chat_message(after_id)
+            if after is None or after["workspace_id"] != workspace_id:
+                return []
+            query = query.gt("created_at", after["created_at"]).order("created_at", desc=False).limit(limit)
+            rows = list(query.execute().data or [])
+            return [self._hydrate_chat_message(row) for row in rows]
+
+        if before_id:
+            before = self.get_chat_message(before_id)
+            if before is None or before["workspace_id"] != workspace_id:
+                return []
+            query = query.lt("created_at", before["created_at"])
+
+        query = query.order("created_at", desc=True).limit(limit)
+        rows = list(query.execute().data or [])
+        rows.reverse()
+        return [self._hydrate_chat_message(row) for row in rows]
+
+    def create_chat_message(
+        self,
+        workspace_id: str,
+        sender_id: str,
+        content: str,
+        client_message_id: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "workspace_id": workspace_id,
+            "sender_id": sender_id,
+            "content": content,
+        }
+        if client_message_id:
+            payload["client_message_id"] = client_message_id
+
+        try:
+            res = self._client.table("chat_messages").insert(payload).execute()
+        except Exception as exc:
+            already = self._existing_on_conflict(workspace_id, sender_id, client_message_id, exc)
+            if already is not None:
+                return already
+            raise
+
+        created = res.data[0]
+        hydrated = self.get_chat_message(created["id"])
+        return hydrated if hydrated is not None else created
+
+    def _existing_on_conflict(
+        self,
+        workspace_id: str,
+        sender_id: str,
+        client_message_id: str | None,
+        exc: Exception,
+    ) -> dict[str, Any] | None:
+        if not client_message_id:
+            return None
+        code = getattr(exc, "code", None)
+        message = str(exc).lower()
+        if code not in {"23505", 23505} and "duplicate" not in message and "unique" not in message:
+            return None
+        return self.get_chat_message_by_client_id(workspace_id, sender_id, client_message_id)

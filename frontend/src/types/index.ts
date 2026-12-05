@@ -30,6 +30,22 @@ export interface WorkspaceMember {
   avatar_url: string | null;
 }
 
+export interface ChatMessage {
+  id: string;
+  workspace_id: string;
+  sender_id: string;
+  sender_name: string;
+  client_message_id: string | null;
+  content: string;
+  created_at: string;
+}
+
+export type ChatConnectionStatus =
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "disconnected";
+
 export interface WorkspaceInvitation {
   id: string;
   workspace_id: string;

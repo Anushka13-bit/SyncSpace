@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api.deps import get_repository
+from app.api.ws_chat import get_ws_user
 from app.core.supabase import AuthenticatedUser, get_current_user
 from app.main import create_app
 
@@ -24,6 +25,7 @@ class InMemoryRepository:
         self.workspaces: dict[str, dict[str, Any]] = {}
         self.members: list[dict[str, Any]] = []
         self.invitations: dict[str, dict[str, Any]] = {}
+        self.chat_messages: dict[str, dict[str, Any]] = {}
 
     # --- Profiles ---
     def get_profile(self, user_id: str) -> dict[str, Any] | None:
@@ -96,6 +98,11 @@ class InMemoryRepository:
             iid for iid, inv in self.invitations.items() if inv["workspace_id"] == workspace_id
         ]:
             self.invitations.pop(inv_id, None)
+        self.chat_messages = {
+            mid: row
+            for mid, row in self.chat_messages.items()
+            if row["workspace_id"] != workspace_id
+        }
 
     # --- Workspace members ---
     def get_member(self, workspace_id: str, user_id: str) -> dict[str, Any] | None:
@@ -204,6 +211,93 @@ class InMemoryRepository:
         ws = self.workspaces.get(inv["workspace_id"], {})
         return {**inv, "workspace_name": ws.get("name")}
 
+    # --- Chat messages ---
+    def _hydrate_chat_message(self, row: dict[str, Any]) -> dict[str, Any]:
+        profile = self.profiles.get(row["sender_id"], {})
+        return {
+            **row,
+            "sender_name": profile.get("username", "unknown"),
+        }
+
+    def get_chat_message(self, message_id: str) -> dict[str, Any] | None:
+        row = self.chat_messages.get(message_id)
+        return self._hydrate_chat_message(row) if row else None
+
+    def get_chat_message_by_client_id(
+        self, workspace_id: str, sender_id: str, client_message_id: str
+    ) -> dict[str, Any] | None:
+        for row in self.chat_messages.values():
+            if (
+                row["workspace_id"] == workspace_id
+                and row["sender_id"] == sender_id
+                and row.get("client_message_id") == client_message_id
+            ):
+                return self._hydrate_chat_message(row)
+        return None
+
+    def list_chat_messages(
+        self,
+        workspace_id: str,
+        *,
+        limit: int = 50,
+        after_id: str | None = None,
+        before_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        rows = [
+            self._hydrate_chat_message(row)
+            for row in self.chat_messages.values()
+            if row["workspace_id"] == workspace_id
+        ]
+        rows.sort(key=lambda item: (item["created_at"], item["id"]))
+
+        if after_id:
+            after = self.get_chat_message(after_id)
+            if after is None or after["workspace_id"] != workspace_id:
+                return []
+            rows = [
+                row
+                for row in rows
+                if (row["created_at"], row["id"]) > (after["created_at"], after["id"])
+            ]
+            return rows[:limit]
+
+        if before_id:
+            before = self.get_chat_message(before_id)
+            if before is None or before["workspace_id"] != workspace_id:
+                return []
+            rows = [
+                row
+                for row in rows
+                if (row["created_at"], row["id"]) < (before["created_at"], before["id"])
+            ]
+
+        return rows[-limit:]
+
+    def create_chat_message(
+        self,
+        workspace_id: str,
+        sender_id: str,
+        content: str,
+        client_message_id: str | None = None,
+    ) -> dict[str, Any]:
+        if client_message_id:
+            existing = self.get_chat_message_by_client_id(
+                workspace_id, sender_id, client_message_id
+            )
+            if existing is not None:
+                return existing
+        message_id = str(uuid4())
+        row = {
+            "id": message_id,
+            "workspace_id": workspace_id,
+            "sender_id": sender_id,
+            "client_message_id": client_message_id,
+            "content": content,
+            "created_at": _now_iso(),
+        }
+        self.chat_messages[message_id] = row
+        return self._hydrate_chat_message(row)
+
 
 USERS = {
     "owner": AuthenticatedUser(id="11111111-1111-1111-1111-111111111111", email="owner@syncspace.dev"),
@@ -243,4 +337,6 @@ def client(
         return user
 
     app.dependency_overrides[get_current_user] = override_current_user
-    return TestClient(app)
+    app.dependency_overrides[get_ws_user] = override_current_user
+    with TestClient(app) as test_client:
+        yield test_client
