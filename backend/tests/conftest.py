@@ -1,0 +1,246 @@
+"""Shared pytest fixtures and in-memory repository for SyncSpace API tests."""
+
+from datetime import datetime, timezone
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.api.deps import get_repository
+from app.core.supabase import AuthenticatedUser, get_current_user
+from app.main import create_app
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+class InMemoryRepository:
+    """In-memory implementation of DataRepository for deterministic API tests."""
+
+    def __init__(self) -> None:
+        self.profiles: dict[str, dict[str, Any]] = {}
+        self.workspaces: dict[str, dict[str, Any]] = {}
+        self.members: list[dict[str, Any]] = []
+        self.invitations: dict[str, dict[str, Any]] = {}
+
+    # --- Profiles ---
+    def get_profile(self, user_id: str) -> dict[str, Any] | None:
+        row = self.profiles.get(user_id)
+        return dict(row) if row else None
+
+    def get_profile_by_username(self, username: str) -> dict[str, Any] | None:
+        for row in self.profiles.values():
+            if row["username"] == username:
+                return dict(row)
+        return None
+
+    def create_profile(
+        self, user_id: str, username: str, avatar_url: str | None = None
+    ) -> dict[str, Any]:
+        now = _now_iso()
+        row = {
+            "id": user_id,
+            "username": username,
+            "avatar_url": avatar_url,
+            "created_at": now,
+            "updated_at": now,
+        }
+        self.profiles[user_id] = row
+        return dict(row)
+
+    def update_profile(self, user_id: str, updates: dict[str, Any]) -> dict[str, Any]:
+        row = self.profiles[user_id]
+        row.update(updates)
+        row["updated_at"] = _now_iso()
+        return dict(row)
+
+    # --- Workspaces ---
+    def list_workspaces_for_user(self, user_id: str) -> list[dict[str, Any]]:
+        results: list[dict[str, Any]] = []
+        for member in self.members:
+            if member["user_id"] == user_id:
+                ws = self.workspaces.get(member["workspace_id"])
+                if ws:
+                    results.append({**ws, "role": member["role"]})
+        return results
+
+    def get_workspace(self, workspace_id: str) -> dict[str, Any] | None:
+        ws = self.workspaces.get(workspace_id)
+        return dict(ws) if ws else None
+
+    def create_workspace(self, name: str, owner_id: str) -> dict[str, Any]:
+        ws_id = str(uuid4())
+        now = _now_iso()
+        ws = {
+            "id": ws_id,
+            "name": name,
+            "owner_id": owner_id,
+            "created_at": now,
+            "updated_at": now,
+        }
+        self.workspaces[ws_id] = ws
+        return dict(ws)
+
+    def update_workspace(self, workspace_id: str, updates: dict[str, Any]) -> dict[str, Any]:
+        ws = self.workspaces[workspace_id]
+        ws.update(updates)
+        ws["updated_at"] = _now_iso()
+        return dict(ws)
+
+    def delete_workspace(self, workspace_id: str) -> None:
+        self.workspaces.pop(workspace_id, None)
+        self.members = [m for m in self.members if m["workspace_id"] != workspace_id]
+        for inv_id in [
+            iid for iid, inv in self.invitations.items() if inv["workspace_id"] == workspace_id
+        ]:
+            self.invitations.pop(inv_id, None)
+
+    # --- Workspace members ---
+    def get_member(self, workspace_id: str, user_id: str) -> dict[str, Any] | None:
+        for member in self.members:
+            if member["workspace_id"] == workspace_id and member["user_id"] == user_id:
+                return dict(member)
+        return None
+
+    def list_members(self, workspace_id: str) -> list[dict[str, Any]]:
+        results: list[dict[str, Any]] = []
+        for member in self.members:
+            if member["workspace_id"] == workspace_id:
+                profile = self.profiles.get(member["user_id"], {})
+                results.append(
+                    {
+                        **member,
+                        "username": profile.get("username", "unknown"),
+                        "avatar_url": profile.get("avatar_url"),
+                    }
+                )
+        return results
+
+    def add_member(self, workspace_id: str, user_id: str, role: str) -> dict[str, Any]:
+        row = {
+            "id": str(uuid4()),
+            "workspace_id": workspace_id,
+            "user_id": user_id,
+            "role": role,
+            "joined_at": _now_iso(),
+        }
+        self.members.append(row)
+        return dict(row)
+
+    def update_member_role(self, workspace_id: str, user_id: str, role: str) -> dict[str, Any]:
+        for member in self.members:
+            if member["workspace_id"] == workspace_id and member["user_id"] == user_id:
+                member["role"] = role
+                return dict(member)
+        raise KeyError("Member not found")
+
+    def remove_member(self, workspace_id: str, user_id: str) -> None:
+        self.members = [
+            m
+            for m in self.members
+            if not (m["workspace_id"] == workspace_id and m["user_id"] == user_id)
+        ]
+
+    # --- Invitations ---
+    def get_invitation(self, invitation_id: str) -> dict[str, Any] | None:
+        inv = self.invitations.get(invitation_id)
+        if not inv:
+            return None
+        ws = self.workspaces.get(inv["workspace_id"], {})
+        return {**inv, "workspace_name": ws.get("name")}
+
+    def find_pending_invitation(self, workspace_id: str, email: str) -> dict[str, Any] | None:
+        target = email.lower()
+        for inv in self.invitations.values():
+            if (
+                inv["workspace_id"] == workspace_id
+                and inv["status"] == "pending"
+                and inv["invitee_email"].lower() == target
+            ):
+                return dict(inv)
+        return None
+
+    def list_workspace_invitations(self, workspace_id: str) -> list[dict[str, Any]]:
+        return [
+            dict(inv)
+            for inv in self.invitations.values()
+            if inv["workspace_id"] == workspace_id
+        ]
+
+    def list_invitations_for_email(self, email: str) -> list[dict[str, Any]]:
+        target = email.lower()
+        results: list[dict[str, Any]] = []
+        for inv in self.invitations.values():
+            if inv["invitee_email"].lower() == target and inv["status"] == "pending":
+                ws = self.workspaces.get(inv["workspace_id"], {})
+                results.append({**inv, "workspace_name": ws.get("name")})
+        return results
+
+    def create_invitation(
+        self, workspace_id: str, invited_by: str, invitee_email: str, role: str
+    ) -> dict[str, Any]:
+        inv_id = str(uuid4())
+        now = _now_iso()
+        inv = {
+            "id": inv_id,
+            "workspace_id": workspace_id,
+            "invited_by": invited_by,
+            "invitee_email": invitee_email.lower(),
+            "role": role,
+            "status": "pending",
+            "created_at": now,
+            "updated_at": now,
+        }
+        self.invitations[inv_id] = inv
+        ws = self.workspaces.get(workspace_id, {})
+        return {**inv, "workspace_name": ws.get("name")}
+
+    def update_invitation_status(self, invitation_id: str, status: str) -> dict[str, Any]:
+        inv = self.invitations[invitation_id]
+        inv["status"] = status
+        inv["updated_at"] = _now_iso()
+        ws = self.workspaces.get(inv["workspace_id"], {})
+        return {**inv, "workspace_name": ws.get("name")}
+
+
+USERS = {
+    "owner": AuthenticatedUser(id="11111111-1111-1111-1111-111111111111", email="owner@syncspace.dev"),
+    "admin": AuthenticatedUser(id="22222222-2222-2222-2222-222222222222", email="admin@syncspace.dev"),
+    "member": AuthenticatedUser(id="33333333-3333-3333-3333-333333333333", email="member@syncspace.dev"),
+    "outsider": AuthenticatedUser(id="44444444-4444-4444-4444-444444444444", email="outsider@syncspace.dev"),
+}
+
+
+@pytest.fixture
+def repo() -> InMemoryRepository:
+    return InMemoryRepository()
+
+
+@pytest.fixture
+def active_user_holder() -> dict[str, AuthenticatedUser | None]:
+    return {"user": USERS["owner"]}
+
+
+@pytest.fixture
+def client(
+    repo: InMemoryRepository,
+    active_user_holder: dict[str, AuthenticatedUser | None],
+) -> TestClient:
+    app = create_app()
+    app.dependency_overrides[get_repository] = lambda: repo
+
+    def override_current_user() -> AuthenticatedUser:
+        user = active_user_holder["user"]
+        if user is None:
+            from fastapi import HTTPException, status
+
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Missing authentication credentials.",
+            )
+        return user
+
+    app.dependency_overrides[get_current_user] = override_current_user
+    return TestClient(app)
