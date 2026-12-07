@@ -1,5 +1,6 @@
 import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import { NotificationBell } from "./NotificationBell";
 
 export function Layout() {
   const { user, signOut } = useAuth();
@@ -43,6 +44,7 @@ export function Layout() {
           </div>
 
           <div className="flex items-center gap-4">
+            <NotificationBell />
             <span className="hidden text-xs text-slate-400 sm:inline">
               {user?.email}
             </span>

@@ -83,3 +83,29 @@ export interface WorkspaceDocument {
   created_at: string;
   updated_at: string;
 }
+
+export type NotificationType =
+  | "workspace_invitation"
+  | "task_assigned"
+  | "workspace_message"
+  | "workspace_activity";
+
+export interface UserNotification {
+  id: string;
+  recipient_id: string;
+  workspace_id: string | null;
+  actor_id: string | null;
+  actor_username: string | null;
+  type: NotificationType;
+  title: string;
+  body: string;
+  metadata: Record<string, unknown>;
+  is_read: boolean;
+  read_at: string | null;
+  created_at: string;
+}
+
+export interface NotificationListResponse {
+  items: UserNotification[];
+  unread_count: number;
+}

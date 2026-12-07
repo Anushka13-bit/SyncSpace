@@ -14,5 +14,87 @@ services:
       timeout: 3s
       retries: 5
 
+  backend-1:
+    build:
+      context: ./backend
+    container_name: syncspace-backend-1
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      APP_NAME: SyncSpace API (Instance 1)
+      APP_ENV: development
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+      REDIS_URL: redis://redis:6379
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:-}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
+    ports:
+      - "8001:8000"
+
+  backend-2:
+    build:
+      context: ./backend
+    container_name: syncspace-backend-2
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      APP_NAME: SyncSpace API (Instance 2)
+      APP_ENV: development
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+      REDIS_URL: redis://redis:6379
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:-}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
+    ports:
+      - "8002:8000"
+
+  collab-1:
+    build:
+      context: ./collaboration-server
+    container_name: syncspace-collab-1
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      HOST: 0.0.0.0
+      PORT: 1234
+      INSTANCE_ID: collab-1
+      AUTH_MODE: ${COLLAB_AUTH_MODE:-fastapi}
+      API_URL: http://backend-1:8000
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_ENABLED: "true"
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
+    ports:
+      - "1234:1234"
+
+  collab-2:
+    build:
+      context: ./collaboration-server
+    container_name: syncspace-collab-2
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      HOST: 0.0.0.0
+      PORT: 1234
+      INSTANCE_ID: collab-2
+      AUTH_MODE: ${COLLAB_AUTH_MODE:-fastapi}
+      API_URL: http://backend-2:8000
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_ENABLED: "true"
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
+    ports:
+      - "1235:1234"
+
 volumes:
   redis_data:

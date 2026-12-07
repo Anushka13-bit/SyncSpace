@@ -2,7 +2,7 @@
 
 SyncSpace is a distributed, real-time collaborative development platform.
 
-> **Current status:** Phase 6 — Collaborative Notes & Code Documents (Tiptap, Monaco Editor, Yjs, Hocuspocus, Supabase PostgreSQL persistence, and Redis coordination).
+> **Current status:** Phase 8 — Real-Time Notifications (persistent notifications, read/unread tracking, Redis Pub/Sub + WebSocket delivery, and notification panel).
 
 ## Architecture Overview
 
@@ -59,6 +59,8 @@ Apply these in order in your Supabase SQL Editor (or via `supabase db push`):
 2. [002_phase3_workspace_chat.sql](supabase/migrations/002_phase3_workspace_chat.sql) — `chat_messages`, history indexes, duplicate-message unique index, RLS.
 3. [003_phase5_collaborative_documents.sql](supabase/migrations/003_phase5_collaborative_documents.sql) — `documents` table (`yjs_state bytea`), language constraints, RLS.
 4. [004_phase6_collaborative_notes.sql](supabase/migrations/004_phase6_collaborative_notes.sql) — `doc_type` (`code`/`note`) and `last_edited_by` on `documents`.
+5. [005_phase7_workspace_tasks.sql](supabase/migrations/005_phase7_workspace_tasks.sql) — `tasks` and `task_activities` tables with RLS.
+6. [006_phase8_notifications.sql](supabase/migrations/006_phase8_notifications.sql) — `notifications` table, unread index, email lookup RPC, and RLS.
 
 ### Running Tests
 

@@ -27,6 +27,8 @@ class InMemoryRepository:
         self.invitations: dict[str, dict[str, Any]] = {}
         self.chat_messages: dict[str, dict[str, Any]] = {}
         self.documents: dict[str, dict[str, Any]] = {}
+        self.tasks: dict[str, dict[str, Any]] = {}
+        self.notifications: dict[str, dict[str, Any]] = {}
 
     # --- Profiles ---
     def get_profile(self, user_id: str) -> dict[str, Any] | None:
@@ -358,6 +360,137 @@ class InMemoryRepository:
 
     def delete_document(self, document_id: str) -> None:
         self.documents.pop(document_id, None)
+
+    # --- Tasks ---
+    def _hydrate_task(self, row: dict[str, Any]) -> dict[str, Any]:
+        assignee = self.profiles.get(row.get("assignee_id") or "", {})
+        return {**row, "assignee_username": assignee.get("username")}
+
+    def list_tasks(self, workspace_id: str) -> list[dict[str, Any]]:
+        rows = [
+            self._hydrate_task(t)
+            for t in self.tasks.values()
+            if t["workspace_id"] == workspace_id
+        ]
+        rows.sort(key=lambda t: (t["position"], t["created_at"]))
+        return rows
+
+    def get_task(self, task_id: str) -> dict[str, Any] | None:
+        task = self.tasks.get(task_id)
+        return self._hydrate_task(task) if task else None
+
+    def create_task(
+        self,
+        workspace_id: str,
+        title: str,
+        description: str,
+        status: str,
+        priority: str,
+        due_date: str | None,
+        assignee_id: str | None,
+        created_by: str,
+    ) -> dict[str, Any]:
+        task_id = str(uuid4())
+        now = _now_iso()
+        row = {
+            "id": task_id,
+            "workspace_id": workspace_id,
+            "title": title,
+            "description": description,
+            "status": status,
+            "priority": priority,
+            "position": 0,
+            "due_date": due_date,
+            "assignee_id": assignee_id,
+            "created_by": created_by,
+            "created_at": now,
+            "updated_at": now,
+        }
+        self.tasks[task_id] = row
+        return self._hydrate_task(row)
+
+    def update_task(self, task_id: str, updates: dict[str, Any]) -> dict[str, Any]:
+        row = self.tasks[task_id]
+        row.update(updates)
+        row["updated_at"] = _now_iso()
+        return self._hydrate_task(row)
+
+    def delete_task(self, task_id: str) -> None:
+        self.tasks.pop(task_id, None)
+
+    # --- Notifications ---
+    def _hydrate_notification(self, row: dict[str, Any]) -> dict[str, Any]:
+        actor = self.profiles.get(row.get("actor_id") or "", {})
+        return {**row, "actor_username": actor.get("username")}
+
+    def find_user_id_by_email(self, email: str) -> str | None:
+        target = email.strip().lower()
+        for user in USERS.values():
+            if user.email.lower() == target:
+                return user.id
+        return None
+
+    def list_notifications(
+        self, recipient_id: str, *, unread_only: bool = False, limit: int = 50
+    ) -> list[dict[str, Any]]:
+        rows = [
+            self._hydrate_notification(n)
+            for n in self.notifications.values()
+            if n["recipient_id"] == recipient_id and (not unread_only or not n["is_read"])
+        ]
+        rows.sort(key=lambda n: n["created_at"], reverse=True)
+        return rows[:limit]
+
+    def count_unread_notifications(self, recipient_id: str) -> int:
+        return sum(
+            1
+            for n in self.notifications.values()
+            if n["recipient_id"] == recipient_id and not n["is_read"]
+        )
+
+    def get_notification(self, notification_id: str) -> dict[str, Any] | None:
+        row = self.notifications.get(notification_id)
+        return self._hydrate_notification(row) if row else None
+
+    def create_notification(
+        self,
+        recipient_id: str,
+        workspace_id: str | None,
+        actor_id: str | None,
+        notification_type: str,
+        title: str,
+        body: str,
+        metadata: dict[str, Any],
+    ) -> dict[str, Any]:
+        notif_id = str(uuid4())
+        row = {
+            "id": notif_id,
+            "recipient_id": recipient_id,
+            "workspace_id": workspace_id,
+            "actor_id": actor_id,
+            "type": notification_type,
+            "title": title,
+            "body": body,
+            "metadata": metadata,
+            "is_read": False,
+            "read_at": None,
+            "created_at": _now_iso(),
+        }
+        self.notifications[notif_id] = row
+        return self._hydrate_notification(row)
+
+    def mark_notification_read(self, notification_id: str) -> dict[str, Any]:
+        row = self.notifications[notification_id]
+        row["is_read"] = True
+        row["read_at"] = _now_iso()
+        return self._hydrate_notification(row)
+
+    def mark_all_notifications_read(self, recipient_id: str) -> None:
+        now = _now_iso()
+        for row in self.notifications.values():
+            if row["recipient_id"] == recipient_id and not row["is_read"]:
+                row["is_read"] = True
+                row["read_at"] = now
 
 
 USERS = {

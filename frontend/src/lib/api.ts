@@ -3,6 +3,8 @@ import type {
   ChatMessage,
   DocumentLanguage,
   DocumentType,
+  NotificationListResponse,
+  UserNotification,
   UserProfile,
   Workspace,
   WorkspaceDocument,
@@ -329,3 +331,31 @@ export const deleteWorkspaceNote = (
     token,
     { method: "DELETE" }
   );
+
+// Notifications
+export const listNotifications = (
+  token: string,
+  params: { unreadOnly?: boolean; limit?: number } = {}
+) => {
+  const search = new URLSearchParams();
+  if (params.unreadOnly) search.set("unread_only", "true");
+  if (params.limit) search.set("limit", String(params.limit));
+  const suffix = search.toString() ? `?${search.toString()}` : "";
+  return apiFetch<NotificationListResponse>(`/api/notifications${suffix}`, token);
+};
+
+export const markNotificationRead = (token: string, notificationId: string) =>
+  apiFetch<UserNotification>(`/api/notifications/${notificationId}/read`, token, {
+    method: "PATCH",
+  });
+
+export const markAllNotificationsRead = (token: string) =>
+  apiFetch<NotificationListResponse>("/api/notifications/read-all", token, {
+    method: "POST",
+  });
+
+export function notificationsSocketUrl(accessToken: string): string {
+  const wsBase = API_BASE_URL.replace(/^http/i, "ws");
+  const params = new URLSearchParams({ token: accessToken });
+  return `${wsBase}/ws/notifications?${params.toString()}`;
+}

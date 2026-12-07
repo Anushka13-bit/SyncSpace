@@ -35,20 +35,32 @@ async function main() {
   const extraExtensions: Extension[] = [];
 
   if (config.redisEnabled === "true") {
-    extraExtensions.push(new Redis({ host: config.redisHost, port: config.redisPort }));
+    extraExtensions.push(
+      new Redis({
+        host: config.redisHost,
+        port: config.redisPort,
+        identifier: config.instanceId,
+      })
+    );
     console.log(
-      `[syncspace-collaboration-server] Redis coordination enabled (${config.redisHost}:${config.redisPort})`
+      `[${config.instanceId}] Redis coordination enabled (${config.redisHost}:${config.redisPort})`
     );
   } else if (config.redisEnabled === "auto") {
     const reachable = await isTcpReachable(config.redisHost, config.redisPort);
     if (reachable) {
-      extraExtensions.push(new Redis({ host: config.redisHost, port: config.redisPort }));
+      extraExtensions.push(
+        new Redis({
+          host: config.redisHost,
+          port: config.redisPort,
+          identifier: config.instanceId,
+        })
+      );
       console.log(
-        `[syncspace-collaboration-server] Redis coordination connected (${config.redisHost}:${config.redisPort})`
+        `[${config.instanceId}] Redis coordination connected (${config.redisHost}:${config.redisPort})`
       );
     } else {
       console.warn(
-        `[syncspace-collaboration-server] Redis unreachable at ${config.redisHost}:${config.redisPort}; running single-instance mode.`
+        `[${config.instanceId}] Redis unreachable at ${config.redisHost}:${config.redisPort}; running single-instance mode.`
       );
     }
   }
@@ -69,7 +81,11 @@ async function main() {
   const server = createCollaborationServer({
     host: config.host,
     port: config.port,
-    authenticate: createFastApiAuthenticator(config.apiUrl),
+    name: config.instanceId,
+    authenticate:
+      config.authMode === "none"
+        ? undefined
+        : createFastApiAuthenticator(config.apiUrl),
     documentStore,
     extraExtensions,
   });

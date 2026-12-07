@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Response, status
 
-from app.api.deps import get_repository
+from app.api.deps import get_notification_service, get_repository
 from app.core.supabase import AuthenticatedUser, get_current_user
 from app.schemas.document import (
     DocumentCollabAccessResponse,
@@ -16,6 +16,7 @@ from app.schemas.document import (
     NoteCreateRequest,
 )
 from app.services.document_service import DocumentService
+from app.services.notification_service import NotificationService
 from app.services.repository import DataRepository
 
 router = APIRouter(tags=["documents"])
@@ -49,14 +50,30 @@ def list_workspace_documents(
     response_model=DocumentResponse,
     status_code=status.HTTP_201_CREATED,
 )
-def create_workspace_document(
+async def create_workspace_document(
     workspace_id: UUID,
     payload: DocumentCreateRequest,
     current_user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     service: Annotated[DocumentService, Depends(get_document_service)],
+    notifications: Annotated[NotificationService, Depends(get_notification_service)],
 ) -> DocumentResponse:
     """Create a new collaborative document or note inside a workspace."""
-    return service.create_document(str(workspace_id), current_user, payload)
+    doc = service.create_document(str(workspace_id), current_user, payload)
+    label = "note" if doc.doc_type == "note" else "code document"
+    segment = "notes" if doc.doc_type == "note" else "documents"
+    await notifications.notify_workspace_members(
+        workspace_id=str(workspace_id),
+        actor_id=current_user.id,
+        notification_type="workspace_activity",
+        title=f"New {label}: {doc.title}",
+        body=f"{doc.created_by_username or 'A member'} created {doc.title}.",
+        metadata={
+            "document_id": str(doc.id),
+            "workspace_id": str(workspace_id),
+            "path": f"/workspaces/{workspace_id}/{segment}/{doc.id}",
+        },
+    )
+    return doc
 
 
 @router.get(
@@ -126,18 +143,32 @@ def list_workspace_notes(
     response_model=DocumentResponse,
     status_code=status.HTTP_201_CREATED,
 )
-def create_workspace_note(
+async def create_workspace_note(
     workspace_id: UUID,
     payload: NoteCreateRequest,
     current_user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     service: Annotated[DocumentService, Depends(get_document_service)],
+    notifications: Annotated[NotificationService, Depends(get_notification_service)],
 ) -> DocumentResponse:
     """Create a new collaborative rich-text note inside a workspace."""
-    return service.create_document(
+    note = service.create_document(
         str(workspace_id),
         current_user,
         DocumentCreateRequest(title=payload.title, language="markdown", doc_type="note"),
     )
+    await notifications.notify_workspace_members(
+        workspace_id=str(workspace_id),
+        actor_id=current_user.id,
+        notification_type="workspace_activity",
+        title=f"New note: {note.title}",
+        body=f"{note.created_by_username or 'A member'} created note {note.title}.",
+        metadata={
+            "document_id": str(note.id),
+            "workspace_id": str(workspace_id),
+            "path": f"/workspaces/{workspace_id}/notes/{note.id}",
+        },
+    )
+    return note
 
 
 @router.get(
