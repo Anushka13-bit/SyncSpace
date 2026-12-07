@@ -1,1 +1,29 @@
 @import "tailwindcss";
+
+/* Collaborative cursor and selection base styles for y-monaco */
+.yRemoteSelection {
+  opacity: 0.28;
+}
+
+.yRemoteSelectionHead {
+  position: relative;
+  border-left: 2px solid;
+  height: 100%;
+  box-sizing: border-box;
+}
+
+.yRemoteSelectionHead::after {
+  position: absolute;
+  top: -1.25em;
+  left: -2px;
+  padding: 1px 6px;
+  border-radius: 4px 4px 4px 0;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: #020617;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 20;
+}
+

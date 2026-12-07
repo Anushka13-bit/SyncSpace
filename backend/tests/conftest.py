@@ -26,6 +26,7 @@ class InMemoryRepository:
         self.members: list[dict[str, Any]] = []
         self.invitations: dict[str, dict[str, Any]] = {}
         self.chat_messages: dict[str, dict[str, Any]] = {}
+        self.documents: dict[str, dict[str, Any]] = {}
 
     # --- Profiles ---
     def get_profile(self, user_id: str) -> dict[str, Any] | None:
@@ -297,6 +298,46 @@ class InMemoryRepository:
         }
         self.chat_messages[message_id] = row
         return self._hydrate_chat_message(row)
+
+    # --- Documents ---
+    def list_documents(self, workspace_id: str) -> list[dict[str, Any]]:
+        rows = [
+            dict(doc)
+            for doc in self.documents.values()
+            if doc["workspace_id"] == workspace_id
+        ]
+        rows.sort(key=lambda d: d["updated_at"], reverse=True)
+        return rows
+
+    def get_document(self, document_id: str) -> dict[str, Any] | None:
+        doc = self.documents.get(document_id)
+        return dict(doc) if doc else None
+
+    def create_document(
+        self, workspace_id: str, title: str, language: str, created_by: str
+    ) -> dict[str, Any]:
+        doc_id = str(uuid4())
+        now = _now_iso()
+        doc = {
+            "id": doc_id,
+            "workspace_id": workspace_id,
+            "title": title,
+            "language": language,
+            "created_by": created_by,
+            "created_at": now,
+            "updated_at": now,
+        }
+        self.documents[doc_id] = doc
+        return dict(doc)
+
+    def update_document(self, document_id: str, updates: dict[str, Any]) -> dict[str, Any]:
+        doc = self.documents[document_id]
+        doc.update(updates)
+        doc["updated_at"] = _now_iso()
+        return dict(doc)
+
+    def delete_document(self, document_id: str) -> None:
+        self.documents.pop(document_id, None)
 
 
 USERS = {

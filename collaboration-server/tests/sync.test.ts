@@ -2,7 +2,9 @@ import { HocuspocusProvider } from "@hocuspocus/provider";
 import { describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import * as Y from "yjs";
-import { createCollaborationServer } from "../src/server.js";
+import { createFastApiAuthenticator, parseDocumentTarget } from "../src/auth.js";
+import { createCollaborationServer, type DocumentStore } from "../src/server.js";
+import { decodePgBytea, encodePgBytea } from "../src/store.js";
 
 function waitForCondition(
   predicate: () => boolean,
@@ -22,7 +24,19 @@ function waitForCondition(
   });
 }
 
-describe("Two-session Yjs + Hocuspocus sync", () => {
+class InMemoryPgStore implements DocumentStore {
+  private readonly rows = new Map<string, string>();
+
+  async fetch(documentName: string): Promise<Uint8Array | null> {
+    return decodePgBytea(this.rows.get(documentName));
+  }
+
+  async store(documentName: string, state: Uint8Array): Promise<void> {
+    this.rows.set(documentName, encodePgBytea(state));
+  }
+}
+
+describe("Yjs + Hocuspocus collaboration", () => {
   it("synchronizes simultaneous edits and awareness between two independent clients", async () => {
     const server = createCollaborationServer({
       host: "127.0.0.1",
@@ -30,8 +44,7 @@ describe("Two-session Yjs + Hocuspocus sync", () => {
       quiet: true,
     });
     await server.listen();
-    const port = server.address.port;
-    const url = `ws://127.0.0.1:${port}`;
+    const url = `ws://127.0.0.1:${server.address.port}`;
 
     const docA = new Y.Doc();
     const docB = new Y.Doc();
@@ -59,7 +72,6 @@ describe("Two-session Yjs + Hocuspocus sync", () => {
       const textA = docA.getText("monaco");
       const textB = docB.getText("monaco");
 
-      // Both clients edit simultaneously
       docA.transact(() => {
         textA.insert(0, "const a = 1;\n");
       });
@@ -74,7 +86,6 @@ describe("Two-session Yjs + Hocuspocus sync", () => {
           textA.toString().includes("const b = 2;")
       );
 
-      // Verify awareness states propagate between sessions
       await waitForCondition(() => {
         const statesA = Array.from(providerA.awareness?.getStates().values() ?? []);
         return statesA.some((s) => s.user?.name === "Bob");
@@ -88,5 +99,180 @@ describe("Two-session Yjs + Hocuspocus sync", () => {
       docB.destroy();
       await server.destroy();
     }
+  });
+
+  it("enforces FastAPI authentication and workspace/document permissions", async () => {
+    const wsId = "11111111-1111-1111-1111-111111111111";
+    const docId = "22222222-2222-2222-2222-222222222222";
+    const docName = `workspace:${wsId}:doc:${docId}`;
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const auth = (init?.headers as Record<string, string> | undefined)?.Authorization;
+      if (String(input).includes(docId) && auth === "Bearer valid-member-jwt") {
+        return new Response(
+          JSON.stringify({
+            user_id: "user-1",
+            username: "member_dev",
+            avatar_url: null,
+            workspace_id: wsId,
+            document_id: docId,
+            role: "member",
+            can_edit: true,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(
+        JSON.stringify({ detail: "You are not a member of this workspace." }),
+        { status: 403, headers: { "Content-Type": "application/json" } }
+      );
+    };
+
+    const server = createCollaborationServer({
+      host: "127.0.0.1",
+      port: 0,
+      quiet: true,
+      authenticate: createFastApiAuthenticator("http://fastapi.local", mockFetch),
+    });
+    await server.listen();
+    const url = `ws://127.0.0.1:${server.address.port}`;
+
+    // Unauthorized client is rejected
+    const badDoc = new Y.Doc();
+    let authFailureReason = "";
+    const badProvider = new HocuspocusProvider({
+      url,
+      name: docName,
+      document: badDoc,
+      token: "outsider-jwt",
+      WebSocketPolyfill: WebSocket as unknown as typeof globalThis.WebSocket,
+      onAuthenticationFailed: ({ reason }) => {
+        authFailureReason = reason || "rejected";
+      },
+    });
+
+    // Authorized member succeeds
+    const goodDoc = new Y.Doc();
+    const goodProvider = new HocuspocusProvider({
+      url,
+      name: docName,
+      document: goodDoc,
+      token: "valid-member-jwt",
+      WebSocketPolyfill: WebSocket as unknown as typeof globalThis.WebSocket,
+    });
+
+    try {
+      await waitForCondition(() => Boolean(authFailureReason) && goodProvider.isSynced);
+      expect(authFailureReason).toContain("not a member");
+      expect(goodProvider.isSynced).toBe(true);
+    } finally {
+      badProvider.destroy();
+      goodProvider.destroy();
+      badDoc.destroy();
+      goodDoc.destroy();
+      await server.destroy();
+    }
+  });
+
+  it("persists Yjs state across server restarts and merges offline edits on reconnect", async () => {
+    const store = new InMemoryPgStore();
+    const docName =
+      "workspace:11111111-1111-1111-1111-111111111111:doc:33333333-3333-3333-3333-333333333333";
+
+    // Instance 1: Client A writes initial code
+    const server1 = createCollaborationServer({
+      host: "127.0.0.1",
+      port: 0,
+      quiet: true,
+      documentStore: store,
+    });
+    await server1.listen();
+
+    const docA = new Y.Doc();
+    const providerA = new HocuspocusProvider({
+      url: `ws://127.0.0.1:${server1.address.port}`,
+      name: docName,
+      document: docA,
+      WebSocketPolyfill: WebSocket as unknown as typeof globalThis.WebSocket,
+    });
+
+    await waitForCondition(() => providerA.isSynced);
+    docA.getText("monaco").insert(0, "export const version = 1;\n");
+    await waitForCondition(async () => false).catch(() => {});
+    // Disconnect client A so Hocuspocus flushes onStoreDocument before destroying server1
+    providerA.disconnect();
+    await new Promise((r) => setTimeout(r, 150));
+    await server1.destroy();
+
+    // Client A edits offline while disconnected
+    docA.getText("monaco").insert(docA.getText("monaco").length, "// offline edit\n");
+
+    // Instance 2 (fresh server after restart) loads persisted state from store
+    const server2 = createCollaborationServer({
+      host: "127.0.0.1",
+      port: 0,
+      quiet: true,
+      documentStore: store,
+    });
+    await server2.listen();
+    const url2 = `ws://127.0.0.1:${server2.address.port}`;
+
+    const docB = new Y.Doc();
+    const providerB = new HocuspocusProvider({
+      url: url2,
+      name: docName,
+      document: docB,
+      WebSocketPolyfill: WebSocket as unknown as typeof globalThis.WebSocket,
+    });
+
+    try {
+      await waitForCondition(() => providerB.isSynced);
+      // Persisted state from server1 survived restart
+      expect(docB.getText("monaco").toString()).toContain("export const version = 1;");
+
+      // Client B edits online while Client A is still offline
+      docB.getText("monaco").insert(docB.getText("monaco").length, "// online edit\n");
+
+      // Reconnect Client A against server2 -> offline + online edits merge via Yjs
+      const providerA2 = new HocuspocusProvider({
+        url: url2,
+        name: docName,
+        document: docA,
+        WebSocketPolyfill: WebSocket as unknown as typeof globalThis.WebSocket,
+      });
+
+      try {
+        await waitForCondition(
+          () =>
+            providerA2.isSynced &&
+            docA.getText("monaco").toString() === docB.getText("monaco").toString() &&
+            docB.getText("monaco").toString().includes("// offline edit") &&
+            docB.getText("monaco").toString().includes("// online edit")
+        );
+        expect(docA.getText("monaco").toString()).toBe(docB.getText("monaco").toString());
+      } finally {
+        providerA2.destroy();
+      }
+    } finally {
+      providerA.destroy();
+      providerB.destroy();
+      docA.destroy();
+      docB.destroy();
+      await server2.destroy();
+    }
+  });
+
+  it("parses workspace-prefixed and bare document names safely", () => {
+    const wsId = "11111111-1111-1111-1111-111111111111";
+    const docId = "22222222-2222-2222-2222-222222222222";
+    expect(parseDocumentTarget(`workspace:${wsId}:doc:${docId}`)).toEqual({
+      workspaceId: wsId,
+      documentId: docId,
+    });
+    expect(parseDocumentTarget(docId)).toEqual({
+      workspaceId: null,
+      documentId: docId,
+    });
+    expect(() => parseDocumentTarget("not-a-uuid")).toThrow(/invalid/i);
   });
 });

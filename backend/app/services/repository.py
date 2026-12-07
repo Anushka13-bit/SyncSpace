@@ -58,6 +58,15 @@ class DataRepository(Protocol):
         client_message_id: str | None = None,
     ) -> dict[str, Any]: ...
 
+    # Documents
+    def list_documents(self, workspace_id: str) -> list[dict[str, Any]]: ...
+    def get_document(self, document_id: str) -> dict[str, Any] | None: ...
+    def create_document(
+        self, workspace_id: str, title: str, language: str, created_by: str
+    ) -> dict[str, Any]: ...
+    def update_document(self, document_id: str, updates: dict[str, Any]) -> dict[str, Any]: ...
+    def delete_document(self, document_id: str) -> None: ...
+
 
 class SupabaseRepository:
     """Supabase PostgREST implementation of DataRepository using service-role access."""
@@ -370,3 +379,57 @@ class SupabaseRepository:
         if code not in {"23505", 23505} and "duplicate" not in message and "unique" not in message:
             return None
         return self.get_chat_message_by_client_id(workspace_id, sender_id, client_message_id)
+
+    # --- Documents ---
+    def list_documents(self, workspace_id: str) -> list[dict[str, Any]]:
+        res = (
+            self._client.table("documents")
+            .select("id, workspace_id, title, language, created_by, created_at, updated_at")
+            .eq("workspace_id", workspace_id)
+            .order("updated_at", desc=True)
+            .execute()
+        )
+        return list(res.data or [])
+
+    def get_document(self, document_id: str) -> dict[str, Any] | None:
+        res = (
+            self._client.table("documents")
+            .select("id, workspace_id, title, language, created_by, created_at, updated_at")
+            .eq("id", document_id)
+            .limit(1)
+            .execute()
+        )
+        return res.data[0] if res.data else None
+
+    def create_document(
+        self, workspace_id: str, title: str, language: str, created_by: str
+    ) -> dict[str, Any]:
+        res = (
+            self._client.table("documents")
+            .insert(
+                {
+                    "workspace_id": workspace_id,
+                    "title": title,
+                    "language": language,
+                    "created_by": created_by,
+                }
+            )
+            .execute()
+        )
+        row = res.data[0]
+        row.pop("yjs_state", None)
+        return row
+
+    def update_document(self, document_id: str, updates: dict[str, Any]) -> dict[str, Any]:
+        res = (
+            self._client.table("documents")
+            .update(updates)
+            .eq("id", document_id)
+            .execute()
+        )
+        row = res.data[0]
+        row.pop("yjs_state", None)
+        return row
+
+    def delete_document(self, document_id: str) -> None:
+        self._client.table("documents").delete().eq("id", document_id).execute()

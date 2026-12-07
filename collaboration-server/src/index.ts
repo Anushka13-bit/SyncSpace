@@ -1,20 +1,86 @@
-import { Server } from "@hocuspocus/server";
+import net from "node:net";
+import { Redis } from "@hocuspocus/extension-redis";
+import type { Extension } from "@hocuspocus/server";
+import { createFastApiAuthenticator } from "./auth.js";
 import { getConfig } from "./config.js";
+import { createCollaborationServer } from "./server.js";
+import { SupabaseDocumentStore } from "./store.js";
 
-const config = getConfig();
+async function isTcpReachable(host: string, port: number, timeoutMs = 800): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = new net.Socket();
+    const done = (ok: boolean) => {
+      socket.destroy();
+      resolve(ok);
+    };
+    socket.setTimeout(timeoutMs);
+    socket.once("connect", () => done(true));
+    socket.once("timeout", () => done(false));
+    socket.once("error", () => done(false));
+    socket.connect(port, host);
+  });
+}
 
-const server = new Server({
-  name: "syncspace-collaboration-server",
-  address: config.host,
-  port: config.port,
-  async onListen({ port }) {
+function isSupabaseConfigured(url: string, key: string): boolean {
+  return (
+    Boolean(url) &&
+    Boolean(key) &&
+    !url.includes("your-project-ref") &&
+    !key.includes("your-supabase-service-role-key")
+  );
+}
+
+async function main() {
+  const config = getConfig();
+  const extraExtensions: Extension[] = [];
+
+  if (config.redisEnabled === "true") {
+    extraExtensions.push(new Redis({ host: config.redisHost, port: config.redisPort }));
     console.log(
-      `[syncspace-collaboration-server] Listening on ws://${config.host}:${port}`
+      `[syncspace-collaboration-server] Redis coordination enabled (${config.redisHost}:${config.redisPort})`
     );
-  },
-});
+  } else if (config.redisEnabled === "auto") {
+    const reachable = await isTcpReachable(config.redisHost, config.redisPort);
+    if (reachable) {
+      extraExtensions.push(new Redis({ host: config.redisHost, port: config.redisPort }));
+      console.log(
+        `[syncspace-collaboration-server] Redis coordination connected (${config.redisHost}:${config.redisPort})`
+      );
+    } else {
+      console.warn(
+        `[syncspace-collaboration-server] Redis unreachable at ${config.redisHost}:${config.redisPort}; running single-instance mode.`
+      );
+    }
+  }
 
-server.listen().catch((error: unknown) => {
+  const documentStore = isSupabaseConfigured(
+    config.supabaseUrl,
+    config.supabaseServiceRoleKey
+  )
+    ? new SupabaseDocumentStore(config.supabaseUrl, config.supabaseServiceRoleKey)
+    : undefined;
+
+  if (!documentStore) {
+    console.warn(
+      "[syncspace-collaboration-server] Supabase service-role credentials not configured; Yjs state will remain in memory."
+    );
+  }
+
+  const server = createCollaborationServer({
+    host: config.host,
+    port: config.port,
+    authenticate: createFastApiAuthenticator(config.apiUrl),
+    documentStore,
+    extraExtensions,
+  });
+
+  await server.listen();
+  console.log(
+    `[syncspace-collaboration-server] Listening on ws://${config.host}:${config.port}`
+  );
+}
+
+main().catch((error: unknown) => {
   console.error("[syncspace-collaboration-server] Failed to start:", error);
   process.exit(1);
 });
