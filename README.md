@@ -2,7 +2,7 @@
 
 SyncSpace is a distributed, real-time collaborative development platform.
 
-> **Current status:** Phase 8 — Real-Time Notifications (persistent notifications, read/unread tracking, Redis Pub/Sub + WebSocket delivery, and notification panel).
+> **Current status:** Phase 10 — Containerisation, CI/CD & Deployment (Dockerfiles for all services, Docker Compose networking, `.gitlab-ci.yml`, structured JSON logging, and [Deployment Guide](docs/DEPLOYMENT.md)).
 
 ## Architecture Overview
 

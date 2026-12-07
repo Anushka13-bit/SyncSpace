@@ -28,6 +28,7 @@ class InMemoryRepository:
         self.chat_messages: dict[str, dict[str, Any]] = {}
         self.documents: dict[str, dict[str, Any]] = {}
         self.tasks: dict[str, dict[str, Any]] = {}
+        self.task_activities: list[dict[str, Any]] = []
         self.notifications: dict[str, dict[str, Any]] = {}
 
     # --- Profiles ---
@@ -417,6 +418,42 @@ class InMemoryRepository:
 
     def delete_task(self, task_id: str) -> None:
         self.tasks.pop(task_id, None)
+        self.task_activities = [a for a in self.task_activities if a["task_id"] != task_id]
+
+    def list_task_activities(self, task_id: str) -> list[dict[str, Any]]:
+        rows = [
+            {
+                **a,
+                "actor_username": self.profiles.get(a["actor_id"], {}).get("username"),
+            }
+            for a in self.task_activities
+            if a["task_id"] == task_id
+        ]
+        rows.sort(key=lambda a: a["created_at"], reverse=True)
+        return rows
+
+    def create_task_activity(
+        self,
+        task_id: str,
+        workspace_id: str,
+        actor_id: str,
+        action: str,
+        details: dict[str, Any],
+    ) -> dict[str, Any]:
+        row = {
+            "id": str(uuid4()),
+            "task_id": task_id,
+            "workspace_id": workspace_id,
+            "actor_id": actor_id,
+            "action": action,
+            "details": details,
+            "created_at": _now_iso(),
+        }
+        self.task_activities.append(row)
+        return {
+            **row,
+            "actor_username": self.profiles.get(actor_id, {}).get("username"),
+        }
 
     # --- Notifications ---
     def _hydrate_notification(self, row: dict[str, Any]) -> dict[str, Any]:

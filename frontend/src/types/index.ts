@@ -109,3 +109,39 @@ export interface NotificationListResponse {
   items: UserNotification[];
   unread_count: number;
 }
+
+export type TaskStatus = "todo" | "in_progress" | "completed";
+export type TaskPriority = "low" | "medium" | "high" | "urgent";
+export type TaskActivityAction =
+  | "created"
+  | "updated"
+  | "moved"
+  | "assigned"
+  | "unassigned";
+
+export interface WorkspaceTask {
+  id: string;
+  workspace_id: string;
+  title: string;
+  description: string;
+  status: TaskStatus;
+  priority: TaskPriority;
+  position: number;
+  due_date: string | null;
+  assignee_id: string | null;
+  assignee_username: string | null;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TaskActivity {
+  id: string;
+  task_id: string;
+  workspace_id: string;
+  actor_id: string;
+  actor_username: string | null;
+  action: TaskActivityAction;
+  details: Record<string, unknown>;
+  created_at: string;
+}

@@ -366,4 +366,22 @@ describe("Yjs + Hocuspocus collaboration", () => {
       await server2.destroy();
     }
   });
+
+  it("exposes /health HTTP endpoint for container health checks", async () => {
+    const server = createCollaborationServer({
+      host: "127.0.0.1",
+      port: 0,
+      quiet: true,
+    });
+    await server.listen();
+    try {
+      const res = await fetch(`http://127.0.0.1:${server.address.port}/health`);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { status: string; service: string };
+      expect(body.status).toBe("ok");
+      expect(body.service).toBe("syncspace-collaboration-server");
+    } finally {
+      await server.destroy();
+    }
+  });
 });

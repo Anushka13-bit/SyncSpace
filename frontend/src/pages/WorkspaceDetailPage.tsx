@@ -14,6 +14,7 @@ import {
 } from "../lib/api";
 import { WorkspaceChat } from "../components/WorkspaceChat";
 import { WorkspaceDocuments } from "../components/WorkspaceDocuments";
+import { WorkspaceKanbanBoard } from "../components/WorkspaceKanbanBoard";
 import { WorkspaceNotes } from "../components/WorkspaceNotes";
 import type {
   AssignableRole,
@@ -262,6 +263,16 @@ export function WorkspaceDetailPage() {
           workspaceRole={workspace.role}
           accessToken={accessToken}
           currentUserId={user.id}
+        />
+      )}
+
+      {accessToken && user && (
+        <WorkspaceKanbanBoard
+          workspaceId={workspace.id}
+          workspaceRole={workspace.role}
+          accessToken={accessToken}
+          currentUserId={user.id}
+          members={members}
         />
       )}
 

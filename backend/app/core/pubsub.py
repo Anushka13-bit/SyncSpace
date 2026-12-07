@@ -12,10 +12,12 @@ logger = logging.getLogger(__name__)
 CHAT_CHANNEL_PREFIX = "syncspace:chat:"
 PRESENCE_CHANNEL_PREFIX = "syncspace:presence:"
 NOTIFICATION_CHANNEL_PREFIX = "syncspace:notifications:"
+TASKS_CHANNEL_PREFIX = "syncspace:tasks:"
 BUS_PATTERNS = (
     f"{CHAT_CHANNEL_PREFIX}*",
     f"{PRESENCE_CHANNEL_PREFIX}*",
     f"{NOTIFICATION_CHANNEL_PREFIX}*",
+    f"{TASKS_CHANNEL_PREFIX}*",
 )
 
 
@@ -53,6 +55,18 @@ def user_id_from_notification_channel(channel: str) -> str | None:
     if not channel.startswith(NOTIFICATION_CHANNEL_PREFIX):
         return None
     return channel[len(NOTIFICATION_CHANNEL_PREFIX) :]
+
+
+def task_channel(workspace_id: str) -> str:
+    """Return the Redis channel name for workspace task updates."""
+    return f"{TASKS_CHANNEL_PREFIX}{workspace_id}"
+
+
+def workspace_id_from_task_channel(channel: str) -> str | None:
+    """Extract a workspace id from a task channel name."""
+    if not channel.startswith(TASKS_CHANNEL_PREFIX):
+        return None
+    return channel[len(TASKS_CHANNEL_PREFIX) :]
 
 
 class PubSubBus(Protocol):

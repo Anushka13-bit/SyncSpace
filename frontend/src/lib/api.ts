@@ -4,12 +4,16 @@ import type {
   DocumentLanguage,
   DocumentType,
   NotificationListResponse,
+  TaskActivity,
+  TaskPriority,
+  TaskStatus,
   UserNotification,
   UserProfile,
   Workspace,
   WorkspaceDocument,
   WorkspaceInvitation,
   WorkspaceMember,
+  WorkspaceTask,
 } from "../types";
 
 const API_BASE_URL = (import.meta.env.VITE_API_URL ?? "http://localhost:8000").replace(
@@ -358,4 +362,76 @@ export function notificationsSocketUrl(accessToken: string): string {
   const wsBase = API_BASE_URL.replace(/^http/i, "ws");
   const params = new URLSearchParams({ token: accessToken });
   return `${wsBase}/ws/notifications?${params.toString()}`;
+}
+
+// Tasks
+export const listWorkspaceTasks = (token: string, workspaceId: string) =>
+  apiFetch<WorkspaceTask[]>(`/api/workspaces/${workspaceId}/tasks`, token);
+
+export const createWorkspaceTask = (
+  token: string,
+  workspaceId: string,
+  payload: {
+    title: string;
+    description?: string;
+    status?: TaskStatus;
+    priority?: TaskPriority;
+    due_date?: string | null;
+    assignee_id?: string | null;
+  }
+) =>
+  apiFetch<WorkspaceTask>(`/api/workspaces/${workspaceId}/tasks`, token, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+export const updateWorkspaceTask = (
+  token: string,
+  workspaceId: string,
+  taskId: string,
+  payload: {
+    title?: string;
+    description?: string;
+    status?: TaskStatus;
+    priority?: TaskPriority;
+    position?: number;
+    due_date?: string | null;
+    assignee_id?: string | null;
+  }
+) =>
+  apiFetch<WorkspaceTask>(
+    `/api/workspaces/${workspaceId}/tasks/${taskId}`,
+    token,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }
+  );
+
+export const deleteWorkspaceTask = (
+  token: string,
+  workspaceId: string,
+  taskId: string
+) =>
+  apiFetch<void>(`/api/workspaces/${workspaceId}/tasks/${taskId}`, token, {
+    method: "DELETE",
+  });
+
+export const listTaskActivities = (
+  token: string,
+  workspaceId: string,
+  taskId: string
+) =>
+  apiFetch<TaskActivity[]>(
+    `/api/workspaces/${workspaceId}/tasks/${taskId}/activities`,
+    token
+  );
+
+export function workspaceTasksSocketUrl(
+  workspaceId: string,
+  accessToken: string
+): string {
+  const wsBase = API_BASE_URL.replace(/^http/i, "ws");
+  const params = new URLSearchParams({ token: accessToken });
+  return `${wsBase}/ws/workspaces/${workspaceId}/tasks?${params.toString()}`;
 }

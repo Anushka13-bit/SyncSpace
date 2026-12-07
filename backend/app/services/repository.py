@@ -91,6 +91,15 @@ class DataRepository(Protocol):
     ) -> dict[str, Any]: ...
     def update_task(self, task_id: str, updates: dict[str, Any]) -> dict[str, Any]: ...
     def delete_task(self, task_id: str) -> None: ...
+    def list_task_activities(self, task_id: str) -> list[dict[str, Any]]: ...
+    def create_task_activity(
+        self,
+        task_id: str,
+        workspace_id: str,
+        actor_id: str,
+        action: str,
+        details: dict[str, Any],
+    ) -> dict[str, Any]: ...
 
     # Notifications
     def find_user_id_by_email(self, email: str) -> str | None: ...
@@ -570,6 +579,48 @@ class SupabaseRepository:
 
     def delete_task(self, task_id: str) -> None:
         self._client.table("tasks").delete().eq("id", task_id).execute()
+
+    def _hydrate_task_activity(self, row: dict[str, Any]) -> dict[str, Any]:
+        item = dict(row)
+        actor = item.pop("actor", None) or {}
+        item["actor_username"] = actor.get("username") or item.get("actor_username")
+        return item
+
+    def list_task_activities(self, task_id: str) -> list[dict[str, Any]]:
+        res = (
+            self._client.table("task_activities")
+            .select("*, actor:profiles!task_activities_actor_id_fkey(username)")
+            .eq("task_id", task_id)
+            .order("created_at", desc=True)
+            .execute()
+        )
+        return [self._hydrate_task_activity(row) for row in (res.data or [])]
+
+    def create_task_activity(
+        self,
+        task_id: str,
+        workspace_id: str,
+        actor_id: str,
+        action: str,
+        details: dict[str, Any],
+    ) -> dict[str, Any]:
+        res = (
+            self._client.table("task_activities")
+            .insert(
+                {
+                    "task_id": task_id,
+                    "workspace_id": workspace_id,
+                    "actor_id": actor_id,
+                    "action": action,
+                    "details": details,
+                }
+            )
+            .execute()
+        )
+        created = res.data[0]
+        profile = self.get_profile(actor_id)
+        created["actor_username"] = profile["username"] if profile else None
+        return created
 
     # --- Notifications ---
     def _hydrate_notification(self, row: dict[str, Any]) -> dict[str, Any]:

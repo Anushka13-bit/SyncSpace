@@ -26,7 +26,8 @@ function renderWorkspaceDetail(role: "owner" | "admin" | "member") {
     if (
       url.includes("/messages") ||
       url.includes("/documents") ||
-      url.endsWith("/notes")
+      url.endsWith("/notes") ||
+      url.endsWith("/tasks")
     ) {
       return new Response(JSON.stringify([]), {
         status: 200,

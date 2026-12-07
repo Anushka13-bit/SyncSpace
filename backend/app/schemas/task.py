@@ -1,13 +1,14 @@
 """Pydantic schemas for workspace tasks and assignments."""
 
 from datetime import date, datetime
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
 
 TaskStatus = Literal["todo", "in_progress", "completed"]
 TaskPriority = Literal["low", "medium", "high", "urgent"]
+TaskActivityAction = Literal["created", "updated", "moved", "assigned", "unassigned"]
 
 
 def _validate_task_title(value: str) -> str:
@@ -70,3 +71,16 @@ class TaskResponse(BaseModel):
     created_by: UUID
     created_at: datetime
     updated_at: datetime
+
+
+class TaskActivityResponse(BaseModel):
+    """Audit trail entry for a workspace task."""
+
+    id: UUID
+    task_id: UUID
+    workspace_id: UUID
+    actor_id: UUID
+    actor_username: str | None = None
+    action: TaskActivityAction
+    details: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime

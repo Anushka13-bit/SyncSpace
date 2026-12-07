@@ -5,7 +5,12 @@ from typing import Any
 from fastapi import HTTPException, status
 
 from app.core.supabase import AuthenticatedUser
-from app.schemas.task import TaskCreateRequest, TaskResponse, TaskUpdateRequest
+from app.schemas.task import (
+    TaskActivityResponse,
+    TaskCreateRequest,
+    TaskResponse,
+    TaskUpdateRequest,
+)
 from app.services.notification_service import NotificationService
 from app.services.profile_service import ProfileService
 from app.services.repository import DataRepository
@@ -71,6 +76,13 @@ class TaskService:
             created_by=user.id,
         )
         task = TaskResponse(**created)
+        self._repo.create_task_activity(
+            task_id=str(task.id),
+            workspace_id=workspace_id,
+            actor_id=user.id,
+            action="created",
+            details={"status": task.status, "priority": task.priority},
+        )
 
         if assignee_id and self._notifications is not None:
             await self._notifications.notify_user(
@@ -130,6 +142,53 @@ class TaskService:
         updated = self._repo.update_task(task_id, updates)
         task = TaskResponse(**updated)
 
+        if payload.status is not None and payload.status != existing.get("status"):
+            self._repo.create_task_activity(
+                task_id=task_id,
+                workspace_id=workspace_id,
+                actor_id=user.id,
+                action="moved",
+                details={
+                    "from_status": existing.get("status"),
+                    "to_status": payload.status,
+                },
+            )
+
+        if assignee_changed:
+            if new_assignee_id:
+                self._repo.create_task_activity(
+                    task_id=task_id,
+                    workspace_id=workspace_id,
+                    actor_id=user.id,
+                    action="assigned",
+                    details={
+                        "assignee_id": new_assignee_id,
+                        "assignee_username": task.assignee_username,
+                    },
+                )
+            else:
+                self._repo.create_task_activity(
+                    task_id=task_id,
+                    workspace_id=workspace_id,
+                    actor_id=user.id,
+                    action="unassigned",
+                    details={"previous_assignee_id": existing.get("assignee_id")},
+                )
+
+        other_fields = [
+            f
+            for f in updates
+            if f not in {"status", "assignee_id", "position"}
+        ]
+        if other_fields:
+            self._repo.create_task_activity(
+                task_id=task_id,
+                workspace_id=workspace_id,
+                actor_id=user.id,
+                action="updated",
+                details={"changed_fields": other_fields},
+            )
+
         if assignee_changed and new_assignee_id and self._notifications is not None:
             await self._notifications.notify_user(
                 recipient_id=new_assignee_id,
@@ -157,3 +216,13 @@ class TaskService:
                 detail="Only task creators, workspace owners, or admins can delete tasks.",
             )
         self._repo.delete_task(task_id)
+
+    def list_activities(
+        self, workspace_id: str, task_id: str, user: AuthenticatedUser
+    ) -> list[TaskActivityResponse]:
+        self._workspaces._require_member(workspace_id, user.id)
+        self._get_task_or_404(task_id, workspace_id)
+        return [
+            TaskActivityResponse(**row)
+            for row in self._repo.list_task_activities(task_id)
+        ]

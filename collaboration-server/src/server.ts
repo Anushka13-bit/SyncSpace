@@ -1,5 +1,6 @@
 import { Server, type Extension, type onAuthenticatePayload } from "@hocuspocus/server";
 import { Database } from "@hocuspocus/extension-database";
+import { logJson } from "./logger.js";
 
 export interface DocumentStore {
   fetch(documentName: string): Promise<Uint8Array | null>;
@@ -58,15 +59,48 @@ export function createCollaborationServer(
     port: options.port ?? 1234,
     quiet: options.quiet ?? false,
     extensions,
+    async onRequest({ request, response }) {
+      if (request.url === "/health") {
+        response.writeHead(200, { "Content-Type": "application/json" });
+        response.end(
+          JSON.stringify({
+            status: "ok",
+            service: "syncspace-collaboration-server",
+          })
+        );
+        throw null;
+      }
+    },
     async onAuthenticate(data: onAuthenticatePayload) {
       if (!options.authenticate) {
         return { user: { id: "anonymous", username: "Anonymous" } };
       }
-      const context = await options.authenticate({
-        token: data.token,
+      try {
+        const context = await options.authenticate({
+          token: data.token,
+          documentName: data.documentName,
+        });
+        return { user: context };
+      } catch (error) {
+        logJson("warn", "collab.auth_failed", {
+          documentName: data.documentName,
+          reason: error instanceof Error ? error.message : "Unauthorized",
+        });
+        throw error;
+      }
+    },
+    async onConnect(data) {
+      logJson("info", "collab.connected", {
         documentName: data.documentName,
+        socketId: data.socketId,
       });
-      return { user: context };
+    },
+    async onDisconnect(data) {
+      logJson("info", "collab.disconnected", {
+        documentName: data.documentName,
+        socketId: data.socketId,
+        clientsCount: data.clientsCount,
+      });
     },
     async onChange(data) {
       const user = (data.context as { user?: CollaboratorContext } | undefined)?.user;

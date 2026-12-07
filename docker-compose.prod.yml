@@ -1,0 +1,77 @@
+networks:
+  syncspace-net:
+    driver: bridge
+
+services:
+  redis:
+    image: redis:7-alpine
+    restart: always
+    networks:
+      - syncspace-net
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  backend:
+    image: ${CI_REGISTRY_IMAGE}/backend:${IMAGE_TAG:-latest}
+    restart: always
+    networks:
+      - syncspace-net
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      APP_NAME: SyncSpace API
+      APP_ENV: production
+      CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS is required}
+      REDIS_URL: redis://redis:6379
+      SUPABASE_URL: ${SUPABASE_URL:?SUPABASE_URL is required}
+      SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:?SUPABASE_ANON_KEY is required}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:?SUPABASE_SERVICE_ROLE_KEY is required}
+    ports:
+      - "8000:8000"
+
+  collaboration-server:
+    image: ${CI_REGISTRY_IMAGE}/collaboration-server:${IMAGE_TAG:-latest}
+    restart: always
+    networks:
+      - syncspace-net
+    depends_on:
+      redis:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    environment:
+      HOST: 0.0.0.0
+      PORT: 1234
+      INSTANCE_ID: collab-prod
+      AUTH_MODE: fastapi
+      API_URL: http://backend:8000
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_ENABLED: "true"
+      SUPABASE_URL: ${SUPABASE_URL:?SUPABASE_URL is required}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:?SUPABASE_SERVICE_ROLE_KEY is required}
+    ports:
+      - "1234:1234"
+
+  frontend:
+    image: ${CI_REGISTRY_IMAGE}/frontend:${IMAGE_TAG:-latest}
+    restart: always
+    networks:
+      - syncspace-net
+    depends_on:
+      backend:
+        condition: service_healthy
+      collaboration-server:
+        condition: service_healthy
+    ports:
+      - "80:80"
+
+volumes:
+  redis_data:
