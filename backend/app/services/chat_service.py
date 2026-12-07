@@ -38,12 +38,13 @@ class ChatService:
         )
         return [ChatMessageResponse(**row) for row in rows]
 
-    def send_message(
+    def send_message_with_status(
         self,
         workspace_id: str,
         user: AuthenticatedUser,
         payload: ChatMessageCreateRequest,
-    ) -> ChatMessageResponse:
+    ) -> tuple[ChatMessageResponse, bool]:
+        """Persist a chat message and return `(message, is_new)` for dedup."""
         self._workspaces._require_member(workspace_id, user.id)
         self._profiles.get_or_create_profile(user)
 
@@ -54,7 +55,7 @@ class ChatService:
                 str(payload.client_message_id),
             )
             if existing is not None:
-                return ChatMessageResponse(**existing)
+                return ChatMessageResponse(**existing), False
 
         created = self._repo.create_chat_message(
             workspace_id=workspace_id,
@@ -62,7 +63,16 @@ class ChatService:
             content=payload.content,
             client_message_id=str(payload.client_message_id) if payload.client_message_id else None,
         )
-        return ChatMessageResponse(**created)
+        return ChatMessageResponse(**created), True
+
+    def send_message(
+        self,
+        workspace_id: str,
+        user: AuthenticatedUser,
+        payload: ChatMessageCreateRequest,
+    ) -> ChatMessageResponse:
+        message, _ = self.send_message_with_status(workspace_id, user, payload)
+        return message
 
     def catch_up(
         self,

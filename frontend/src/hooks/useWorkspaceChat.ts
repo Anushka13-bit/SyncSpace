@@ -151,13 +151,18 @@ export function useWorkspaceChat(workspaceId: string | undefined, accessToken: s
       setError("Chat connection failed. Retrying…");
     };
 
-    socket.onclose = () => {
+    socket.onclose = (event) => {
       if (generation !== generationRef.current) return;
       clearTimers();
       if (socketRef.current === socket) {
         socketRef.current = null;
       }
-      if (stoppedRef.current) {
+      if (
+        stoppedRef.current ||
+        event.code === 1008 ||
+        event.code === 4001 ||
+        event.code === 4003
+      ) {
         setStatus("disconnected");
         return;
       }

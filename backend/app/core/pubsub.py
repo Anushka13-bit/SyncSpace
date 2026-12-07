@@ -44,7 +44,7 @@ class PubSubBus(Protocol):
     async def connect(self) -> None: ...
     async def close(self) -> None: ...
     async def publish(self, channel: str, message: str) -> None: ...
-    def listen(self) -> AsyncIterator[tuple[str, str]]: ...
+    def listen(self, ready: asyncio.Event | None = None) -> AsyncIterator[tuple[str, str]]: ...
 
 
 class InProcessBus:
@@ -77,8 +77,10 @@ class InProcessBus:
         for queue in list(self._subscribers):
             await queue.put((channel, message))
 
-    def listen(self) -> AsyncIterator[tuple[str, str]]:
+    def listen(self, ready: asyncio.Event | None = None) -> AsyncIterator[tuple[str, str]]:
         queue = self.subscribe()
+        if ready is not None:
+            ready.set()
 
         async def iterator() -> AsyncIterator[tuple[str, str]]:
             try:
@@ -120,12 +122,14 @@ class RedisBus:
             raise RuntimeError("Redis bus is not connected.")
         await self._redis.publish(channel, message)
 
-    async def listen(self) -> AsyncIterator[tuple[str, str]]:
+    async def listen(self, ready: asyncio.Event | None = None) -> AsyncIterator[tuple[str, str]]:
         """Each listener gets its own Pub/Sub connection so chat and presence can share a bus."""
         if self._redis is None:
             raise RuntimeError("Redis bus is not connected.")
         pubsub = self._redis.pubsub()
         await pubsub.psubscribe(*BUS_PATTERNS)
+        if ready is not None:
+            ready.set()
         try:
             async for raw in pubsub.listen():
                 if raw.get("type") != "pmessage":

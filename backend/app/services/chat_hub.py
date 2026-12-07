@@ -33,7 +33,11 @@ class ChatHub:
 
     async def start(self) -> None:
         if self._listener is None or self._listener.done():
-            self._listener = asyncio.create_task(self._run_listener(), name="chat-hub-listener")
+            ready = asyncio.Event()
+            self._listener = asyncio.create_task(
+                self._run_listener(ready), name="chat-hub-listener"
+            )
+            await ready.wait()
 
     async def close(self) -> None:
         if self._listener is not None:
@@ -82,21 +86,31 @@ class ChatHub:
         for websocket in stale:
             await self.unregister(workspace_id, websocket)
 
-    async def _run_listener(self) -> None:
+    async def _run_listener(self, ready: asyncio.Event) -> None:
+        backoff = 0.5
         try:
-            async for channel, raw in self._bus.listen():
-                workspace_id = workspace_id_from_channel(channel)
-                if not workspace_id:
-                    continue
+            while True:
                 try:
-                    payload = json.loads(raw)
-                except json.JSONDecodeError:
-                    logger.warning("Ignoring malformed chat payload on %s", channel)
-                    continue
-                if not isinstance(payload, dict):
-                    continue
-                await self.broadcast_local(workspace_id, payload)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.exception("Chat hub listener stopped unexpectedly.")
+                    async for channel, raw in self._bus.listen(ready=ready):
+                        backoff = 0.5
+                        workspace_id = workspace_id_from_channel(channel)
+                        if not workspace_id:
+                            continue
+                        try:
+                            payload = json.loads(raw)
+                        except json.JSONDecodeError:
+                            logger.warning("Ignoring malformed chat payload on %s", channel)
+                            continue
+                        if not isinstance(payload, dict):
+                            continue
+                        await self.broadcast_local(workspace_id, payload)
+                    break
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    logger.exception("Chat hub listener error; retrying in %.1fs.", backoff)
+                    ready.set()
+                    await asyncio.sleep(backoff)
+                    backoff = min(backoff * 2, 10.0)
+        finally:
+            ready.set()

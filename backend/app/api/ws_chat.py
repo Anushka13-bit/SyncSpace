@@ -26,8 +26,12 @@ async def get_ws_user(
     websocket: WebSocket,
     supabase: Annotated[Client, Depends(get_supabase_admin)],
 ) -> AuthenticatedUser:
-    """Authenticate a WebSocket using `?token=` from the connection URL."""
+    """Authenticate a WebSocket using `?token=` or `Authorization: Bearer <token>`."""
     token = websocket.query_params.get("token")
+    if not token:
+        auth_header = websocket.headers.get("authorization", "")
+        if auth_header.lower().startswith("bearer "):
+            token = auth_header[7:].strip()
     if not token:
         raise WebSocketException(
             code=status.WS_1008_POLICY_VIOLATION,
@@ -122,7 +126,7 @@ async def workspace_chat_socket(
                 continue
 
             try:
-                message = service.send_message(
+                message, is_new = service.send_message_with_status(
                     workspace_key,
                     user,
                     ChatMessageCreateRequest(
@@ -131,12 +135,17 @@ async def workspace_chat_socket(
                     ),
                 )
             except Exception as exc:
+                status_code = getattr(exc, "status_code", None)
                 detail = getattr(exc, "detail", "Unable to send message.")
                 await websocket.send_json({"type": "error", "detail": str(detail)})
+                if status_code in (403, 404):
+                    await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+                    return
                 continue
 
-            envelope = {"type": "chat.message", "message": message.model_dump(mode="json")}
-            await hub.publish(workspace_key, envelope)
+            if is_new:
+                envelope = {"type": "chat.message", "message": message.model_dump(mode="json")}
+                await hub.publish(workspace_key, envelope)
             await websocket.send_json(
                 {"type": "chat.ack", "message": message.model_dump(mode="json")}
             )

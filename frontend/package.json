@@ -11,10 +11,16 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@hocuspocus/provider": "^4.9.0",
+    "@monaco-editor/react": "^4.7.0",
     "@supabase/supabase-js": "^2.120.0",
+    "monaco-editor": "^0.52.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-router-dom": "^7.18.7"
+    "react-router-dom": "^7.18.7",
+    "y-indexeddb": "^9.0.12",
+    "y-monaco": "^0.1.6",
+    "yjs": "^13.6.33"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",

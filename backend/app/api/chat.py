@@ -61,9 +61,10 @@ async def create_chat_message(
     Used as a fallback when the WebSocket is temporarily disconnected.
     Duplicate `client_message_id` values return the original message.
     """
-    message = service.send_message(str(workspace_id), current_user, payload)
-    await hub.publish(
-        str(workspace_id),
-        {"type": "chat.message", "message": message.model_dump(mode="json")},
-    )
+    message, is_new = service.send_message_with_status(str(workspace_id), current_user, payload)
+    if is_new:
+        await hub.publish(
+            str(workspace_id),
+            {"type": "chat.message", "message": message.model_dump(mode="json")},
+        )
     return message

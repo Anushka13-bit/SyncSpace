@@ -97,13 +97,9 @@ def test_websocket_delivers_messages_to_members(
             }
         )
 
-        events = [socket.receive_json()]
-        # Ack is guaranteed; the local bus may also echo chat.message.
-        if events[0]["type"] != "chat.ack":
-            events.append(socket.receive_json())
-
+        events = [socket.receive_json(), socket.receive_json()]
         types = {event["type"] for event in events}
-        assert "chat.ack" in types
+        assert types == {"chat.ack", "chat.message"}
         ack = next(event for event in events if event["type"] == "chat.ack")
         assert ack["message"]["content"] == "live hello"
         assert ack["message"]["sender_name"]
@@ -125,3 +121,69 @@ def test_websocket_rejects_non_members(
         error = socket.receive_json()
         assert error["type"] == "error"
         assert "not a member" in error["detail"].lower()
+
+
+def test_websocket_duplicate_client_message_id_does_not_rebroadcast(
+    client: TestClient, repo: InMemoryRepository, active_user_holder: dict
+) -> None:
+    ws_id = _seed_workspace_with_roles(client, repo)
+    dedup_id = str(uuid4())
+
+    with client.websocket_connect(f"/ws/workspaces/{ws_id}/chat?token=owner") as owner_ws:
+        assert owner_ws.receive_json()["type"] == "chat.ready"
+
+        active_user_holder["user"] = USERS["member"]
+        with client.websocket_connect(f"/ws/workspaces/{ws_id}/chat?token=member") as member_ws:
+            assert member_ws.receive_json()["type"] == "chat.ready"
+
+            # First send reaches both sockets
+            owner_ws.send_json(
+                {
+                    "type": "chat.send",
+                    "content": "dedup check",
+                    "client_message_id": dedup_id,
+                }
+            )
+            owner_events = [owner_ws.receive_json(), owner_ws.receive_json()]
+            assert {e["type"] for e in owner_events} == {"chat.ack", "chat.message"}
+            broadcast = member_ws.receive_json()
+            assert broadcast["type"] == "chat.message"
+            assert broadcast["message"]["content"] == "dedup check"
+
+            # Retry with same client_message_id returns ack to sender only, no duplicate broadcast
+            owner_ws.send_json(
+                {
+                    "type": "chat.send",
+                    "content": "dedup check",
+                    "client_message_id": dedup_id,
+                }
+            )
+            retry_ack = owner_ws.receive_json()
+            assert retry_ack["type"] == "chat.ack"
+            assert retry_ack["message"]["id"] == broadcast["message"]["id"]
+
+            # Verify member_ws sees ping/pong cleanly with no extra chat.message
+            member_ws.send_json({"type": "ping"})
+            assert member_ws.receive_json()["type"] == "pong"
+
+
+def test_websocket_rejects_unauthenticated_connection(
+    repo: InMemoryRepository,
+) -> None:
+    from unittest.mock import MagicMock
+    from app.api.deps import get_repository
+    from app.core.supabase import get_supabase_admin
+    from app.main import create_app
+    import pytest
+    from starlette.websockets import WebSocketDisconnect
+
+    app = create_app()
+    app.dependency_overrides[get_repository] = lambda: repo
+    app.dependency_overrides[get_supabase_admin] = lambda: MagicMock()
+
+    with TestClient(app) as unauth_client:
+        with pytest.raises(WebSocketDisconnect):
+            with unauth_client.websocket_connect(
+                f"/ws/workspaces/{uuid4()}/chat"
+            ):
+                pass

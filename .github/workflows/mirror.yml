@@ -18,4 +18,4 @@ jobs:
         env:
           GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
         run: |
-          git push "https://oauth2:${GITLAB_TOKEN}@gitlab.com/anushka-group4483049/proj1.git" HEAD:main
+          git push --force "https://oauth2:${GITLAB_TOKEN}@gitlab.com/anushka-group4483049/proj1.git" HEAD:main
