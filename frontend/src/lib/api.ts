@@ -1,8 +1,11 @@
 import type {
   AssignableRole,
   ChatMessage,
+  DocumentLanguage,
+  DocumentType,
   UserProfile,
   Workspace,
+  WorkspaceDocument,
   WorkspaceInvitation,
   WorkspaceMember,
 } from "../types";
@@ -212,6 +215,117 @@ export const revokeWorkspaceInvitation = (
 ) =>
   apiFetch<WorkspaceInvitation>(
     `/api/workspaces/${workspaceId}/invitations/${invitationId}`,
+    token,
+    { method: "DELETE" }
+  );
+
+// Documents & Notes
+export const listWorkspaceDocuments = (
+  token: string,
+  workspaceId: string,
+  docType?: DocumentType
+) => {
+  const suffix = docType ? `?doc_type=${encodeURIComponent(docType)}` : "";
+  return apiFetch<WorkspaceDocument[]>(
+    `/api/workspaces/${workspaceId}/documents${suffix}`,
+    token
+  );
+};
+
+export const createWorkspaceDocument = (
+  token: string,
+  workspaceId: string,
+  title: string,
+  language: DocumentLanguage,
+  docType: DocumentType = "code"
+) =>
+  apiFetch<WorkspaceDocument>(`/api/workspaces/${workspaceId}/documents`, token, {
+    method: "POST",
+    body: JSON.stringify({ title, language, doc_type: docType }),
+  });
+
+export const getWorkspaceDocument = (
+  token: string,
+  workspaceId: string,
+  documentId: string
+) =>
+  apiFetch<WorkspaceDocument>(
+    `/api/workspaces/${workspaceId}/documents/${documentId}`,
+    token
+  );
+
+export const updateWorkspaceDocument = (
+  token: string,
+  workspaceId: string,
+  documentId: string,
+  payload: { title?: string; language?: DocumentLanguage }
+) =>
+  apiFetch<WorkspaceDocument>(
+    `/api/workspaces/${workspaceId}/documents/${documentId}`,
+    token,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }
+  );
+
+export const deleteWorkspaceDocument = (
+  token: string,
+  workspaceId: string,
+  documentId: string
+) =>
+  apiFetch<void>(
+    `/api/workspaces/${workspaceId}/documents/${documentId}`,
+    token,
+    { method: "DELETE" }
+  );
+
+// Workspace Notes
+export const listWorkspaceNotes = (token: string, workspaceId: string) =>
+  apiFetch<WorkspaceDocument[]>(`/api/workspaces/${workspaceId}/notes`, token);
+
+export const createWorkspaceNote = (
+  token: string,
+  workspaceId: string,
+  title: string
+) =>
+  apiFetch<WorkspaceDocument>(`/api/workspaces/${workspaceId}/notes`, token, {
+    method: "POST",
+    body: JSON.stringify({ title }),
+  });
+
+export const getWorkspaceNote = (
+  token: string,
+  workspaceId: string,
+  noteId: string
+) =>
+  apiFetch<WorkspaceDocument>(
+    `/api/workspaces/${workspaceId}/notes/${noteId}`,
+    token
+  );
+
+export const renameWorkspaceNote = (
+  token: string,
+  workspaceId: string,
+  noteId: string,
+  title: string
+) =>
+  apiFetch<WorkspaceDocument>(
+    `/api/workspaces/${workspaceId}/notes/${noteId}`,
+    token,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ title }),
+    }
+  );
+
+export const deleteWorkspaceNote = (
+  token: string,
+  workspaceId: string,
+  noteId: string
+) =>
+  apiFetch<void>(
+    `/api/workspaces/${workspaceId}/notes/${noteId}`,
     token,
     { method: "DELETE" }
   );

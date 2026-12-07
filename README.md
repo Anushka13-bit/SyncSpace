@@ -2,7 +2,7 @@
 
 SyncSpace is a distributed, real-time collaborative development platform.
 
-> **Current status:** Phase 3 — Real-Time Workspace Chat (WebSockets, Redis Pub/Sub, persisted history). Collaborative document editing is intentionally not part of this phase.
+> **Current status:** Phase 6 — Collaborative Notes & Code Documents (Tiptap, Monaco Editor, Yjs, Hocuspocus, Supabase PostgreSQL persistence, and Redis coordination).
 
 ## Architecture Overview
 
@@ -57,12 +57,17 @@ Apply these in order in your Supabase SQL Editor (or via `supabase db push`):
 
 1. [001_phase2_auth_and_workspaces.sql](supabase/migrations/001_phase2_auth_and_workspaces.sql) — profiles, workspaces, members, invitations, RLS.
 2. [002_phase3_workspace_chat.sql](supabase/migrations/002_phase3_workspace_chat.sql) — `chat_messages`, history indexes, duplicate-message unique index, RLS.
+3. [003_phase5_collaborative_documents.sql](supabase/migrations/003_phase5_collaborative_documents.sql) — `documents` table (`yjs_state bytea`), language constraints, RLS.
+4. [004_phase6_collaborative_notes.sql](supabase/migrations/004_phase6_collaborative_notes.sql) — `doc_type` (`code`/`note`) and `last_edited_by` on `documents`.
 
 ### Running Tests
 
 ```bash
 # Backend unit & API permission tests
 cd backend && ./venv/bin/pytest -v
+
+# Collaboration server sync, auth & persistence tests
+cd collaboration-server && npm test
 
 # Frontend route & component tests
 cd frontend && npm test

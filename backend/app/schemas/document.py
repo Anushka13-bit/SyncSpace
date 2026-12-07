@@ -1,4 +1,4 @@
-"""Pydantic schemas for workspace collaborative code documents."""
+"""Pydantic schemas for workspace collaborative code documents and rich-text notes."""
 
 from datetime import datetime
 from typing import Literal
@@ -7,6 +7,8 @@ from uuid import UUID
 from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.workspace import WorkspaceRole
+
+DocumentType = Literal["code", "note"]
 
 DocumentLanguage = Literal[
     "typescript",
@@ -30,10 +32,22 @@ def _validate_document_title(value: str) -> str:
 
 
 class DocumentCreateRequest(BaseModel):
-    """Payload for creating a collaborative code document in a workspace."""
+    """Payload for creating a collaborative code document or note in a workspace."""
 
     title: str = Field(min_length=1, max_length=120)
     language: DocumentLanguage = "typescript"
+    doc_type: DocumentType = "code"
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, value: str) -> str:
+        return _validate_document_title(value)
+
+
+class NoteCreateRequest(BaseModel):
+    """Payload for creating a rich-text collaborative note."""
+
+    title: str = Field(min_length=1, max_length=120)
 
     @field_validator("title")
     @classmethod
@@ -42,7 +56,7 @@ class DocumentCreateRequest(BaseModel):
 
 
 class DocumentUpdateRequest(BaseModel):
-    """Payload for renaming or changing the language of a document."""
+    """Payload for renaming or changing the language of a document or note."""
 
     title: str | None = Field(default=None, min_length=1, max_length=120)
     language: DocumentLanguage | None = None
@@ -56,13 +70,17 @@ class DocumentUpdateRequest(BaseModel):
 
 
 class DocumentResponse(BaseModel):
-    """Workspace document metadata returned by REST endpoints."""
+    """Workspace document/note metadata including activity details."""
 
     id: UUID
     workspace_id: UUID
     title: str
+    doc_type: DocumentType = "code"
     language: DocumentLanguage
     created_by: UUID
+    created_by_username: str | None = None
+    last_edited_by: UUID | None = None
+    last_edited_by_username: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -75,5 +93,6 @@ class DocumentCollabAccessResponse(BaseModel):
     avatar_url: str | None = None
     workspace_id: str
     document_id: str
+    doc_type: DocumentType = "code"
     role: WorkspaceRole
     can_edit: bool = True

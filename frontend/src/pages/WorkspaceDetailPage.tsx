@@ -13,6 +13,8 @@ import {
   updateMemberRole,
 } from "../lib/api";
 import { WorkspaceChat } from "../components/WorkspaceChat";
+import { WorkspaceDocuments } from "../components/WorkspaceDocuments";
+import { WorkspaceNotes } from "../components/WorkspaceNotes";
 import type {
   AssignableRole,
   Workspace,
@@ -243,6 +245,24 @@ export function WorkspaceDetailPage() {
             </button>
           </form>
         </section>
+      )}
+
+      {accessToken && user && (
+        <WorkspaceDocuments
+          workspaceId={workspace.id}
+          workspaceRole={workspace.role}
+          accessToken={accessToken}
+          currentUserId={user.id}
+        />
+      )}
+
+      {accessToken && user && (
+        <WorkspaceNotes
+          workspaceId={workspace.id}
+          workspaceRole={workspace.role}
+          accessToken={accessToken}
+          currentUserId={user.id}
+        />
       )}
 
       {accessToken && user && (

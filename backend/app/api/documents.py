@@ -1,4 +1,4 @@
-"""API endpoints for workspace code documents and collaboration authorization."""
+"""API endpoints for workspace code documents, rich-text notes, and Hocuspocus auth."""
 
 from typing import Annotated
 from uuid import UUID
@@ -11,7 +11,9 @@ from app.schemas.document import (
     DocumentCollabAccessResponse,
     DocumentCreateRequest,
     DocumentResponse,
+    DocumentType,
     DocumentUpdateRequest,
+    NoteCreateRequest,
 )
 from app.services.document_service import DocumentService
 from app.services.repository import DataRepository
@@ -25,6 +27,9 @@ def get_document_service(
     return DocumentService(repo)
 
 
+# ---------------------------------------------------------------------------
+# Code Documents & Unified Documents
+# ---------------------------------------------------------------------------
 @router.get(
     "/api/workspaces/{workspace_id}/documents",
     response_model=list[DocumentResponse],
@@ -33,9 +38,10 @@ def list_workspace_documents(
     workspace_id: UUID,
     current_user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     service: Annotated[DocumentService, Depends(get_document_service)],
+    doc_type: DocumentType | None = None,
 ) -> list[DocumentResponse]:
-    """List collaborative documents inside a workspace."""
-    return service.list_documents(str(workspace_id), current_user)
+    """List collaborative documents (optionally filtered by doc_type) in a workspace."""
+    return service.list_documents(str(workspace_id), current_user, doc_type=doc_type)
 
 
 @router.post(
@@ -49,7 +55,7 @@ def create_workspace_document(
     current_user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     service: Annotated[DocumentService, Depends(get_document_service)],
 ) -> DocumentResponse:
-    """Create a new collaborative code document inside a workspace."""
+    """Create a new collaborative document or note inside a workspace."""
     return service.create_document(str(workspace_id), current_user, payload)
 
 
@@ -99,6 +105,104 @@ def delete_workspace_document(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+# ---------------------------------------------------------------------------
+# Workspace Notes (reusing DocumentService with doc_type="note")
+# ---------------------------------------------------------------------------
+@router.get(
+    "/api/workspaces/{workspace_id}/notes",
+    response_model=list[DocumentResponse],
+)
+def list_workspace_notes(
+    workspace_id: UUID,
+    current_user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    service: Annotated[DocumentService, Depends(get_document_service)],
+) -> list[DocumentResponse]:
+    """List collaborative rich-text notes inside a workspace."""
+    return service.list_documents(str(workspace_id), current_user, doc_type="note")
+
+
+@router.post(
+    "/api/workspaces/{workspace_id}/notes",
+    response_model=DocumentResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_workspace_note(
+    workspace_id: UUID,
+    payload: NoteCreateRequest,
+    current_user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    service: Annotated[DocumentService, Depends(get_document_service)],
+) -> DocumentResponse:
+    """Create a new collaborative rich-text note inside a workspace."""
+    return service.create_document(
+        str(workspace_id),
+        current_user,
+        DocumentCreateRequest(title=payload.title, language="markdown", doc_type="note"),
+    )
+
+
+@router.get(
+    "/api/workspaces/{workspace_id}/notes/{note_id}",
+    response_model=DocumentResponse,
+)
+def get_workspace_note(
+    workspace_id: UUID,
+    note_id: UUID,
+    current_user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    service: Annotated[DocumentService, Depends(get_document_service)],
+) -> DocumentResponse:
+    """Fetch metadata and last activity for a specific workspace note."""
+    return service.get_document(
+        str(workspace_id),
+        str(note_id),
+        current_user,
+        expected_doc_type="note",
+    )
+
+
+@router.patch(
+    "/api/workspaces/{workspace_id}/notes/{note_id}",
+    response_model=DocumentResponse,
+)
+def rename_workspace_note(
+    workspace_id: UUID,
+    note_id: UUID,
+    payload: DocumentUpdateRequest,
+    current_user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    service: Annotated[DocumentService, Depends(get_document_service)],
+) -> DocumentResponse:
+    """Rename a collaborative note."""
+    return service.update_document(
+        str(workspace_id),
+        str(note_id),
+        current_user,
+        payload,
+        expected_doc_type="note",
+    )
+
+
+@router.delete(
+    "/api/workspaces/{workspace_id}/notes/{note_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_workspace_note(
+    workspace_id: UUID,
+    note_id: UUID,
+    current_user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    service: Annotated[DocumentService, Depends(get_document_service)],
+) -> Response:
+    """Delete a workspace note (creator, owner, or admin only)."""
+    service.delete_document(
+        str(workspace_id),
+        str(note_id),
+        current_user,
+        expected_doc_type="note",
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# ---------------------------------------------------------------------------
+# Unified Hocuspocus Collaboration Authorization
+# ---------------------------------------------------------------------------
 @router.get(
     "/api/documents/{document_id}/access",
     response_model=DocumentCollabAccessResponse,
@@ -109,7 +213,7 @@ def verify_document_collaboration_access(
     service: Annotated[DocumentService, Depends(get_document_service)],
     workspace_id: UUID | None = None,
 ) -> DocumentCollabAccessResponse:
-    """Verify whether the authenticated user may edit a document in Hocuspocus."""
+    """Verify whether the authenticated user may edit a code document or note in Hocuspocus."""
     return service.check_collaboration_access(
         str(document_id),
         current_user,

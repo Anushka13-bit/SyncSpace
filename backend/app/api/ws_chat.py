@@ -9,11 +9,12 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect, WebSocketException, status
 from pydantic import ValidationError
 
-from app.api.deps import get_repository
+from app.api.deps import get_notification_service, get_repository
 from app.core.supabase import AuthenticatedUser, get_supabase_admin, verify_supabase_token
 from app.schemas.chat import ChatMessageCreateRequest, ChatWsSendRequest
 from app.services.chat_hub import ChatHub
 from app.services.chat_service import ChatService
+from app.services.notification_service import NotificationService
 from app.services.repository import DataRepository
 from supabase import Client
 
@@ -59,6 +60,7 @@ async def workspace_chat_socket(
     workspace_id: UUID,
     user: Annotated[AuthenticatedUser, Depends(get_ws_user)],
     service: Annotated[ChatService, Depends(get_chat_service)],
+    notifications: Annotated[NotificationService, Depends(get_notification_service)],
 ) -> None:
     """Workspace chat WebSocket.
 
@@ -146,6 +148,18 @@ async def workspace_chat_socket(
             if is_new:
                 envelope = {"type": "chat.message", "message": message.model_dump(mode="json")}
                 await hub.publish(workspace_key, envelope)
+                await notifications.notify_workspace_members(
+                    workspace_id=workspace_key,
+                    actor_id=user.id,
+                    notification_type="workspace_message",
+                    title=f"New message from {message.sender_name}",
+                    body=message.content[:140],
+                    metadata={
+                        "message_id": str(message.id),
+                        "workspace_id": workspace_key,
+                        "path": f"/workspaces/{workspace_key}",
+                    },
+                )
             await websocket.send_json(
                 {"type": "chat.ack", "message": message.model_dump(mode="json")}
             )

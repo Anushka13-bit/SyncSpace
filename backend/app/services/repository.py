@@ -58,14 +58,59 @@ class DataRepository(Protocol):
         client_message_id: str | None = None,
     ) -> dict[str, Any]: ...
 
-    # Documents
-    def list_documents(self, workspace_id: str) -> list[dict[str, Any]]: ...
+    # Documents & Notes
+    def list_documents(
+        self, workspace_id: str, *, doc_type: str | None = None
+    ) -> list[dict[str, Any]]: ...
     def get_document(self, document_id: str) -> dict[str, Any] | None: ...
     def create_document(
-        self, workspace_id: str, title: str, language: str, created_by: str
+        self,
+        workspace_id: str,
+        title: str,
+        language: str,
+        created_by: str,
+        *,
+        doc_type: str = "code",
     ) -> dict[str, Any]: ...
     def update_document(self, document_id: str, updates: dict[str, Any]) -> dict[str, Any]: ...
     def delete_document(self, document_id: str) -> None: ...
+
+    # Tasks
+    def list_tasks(self, workspace_id: str) -> list[dict[str, Any]]: ...
+    def get_task(self, task_id: str) -> dict[str, Any] | None: ...
+    def create_task(
+        self,
+        workspace_id: str,
+        title: str,
+        description: str,
+        status: str,
+        priority: str,
+        due_date: str | None,
+        assignee_id: str | None,
+        created_by: str,
+    ) -> dict[str, Any]: ...
+    def update_task(self, task_id: str, updates: dict[str, Any]) -> dict[str, Any]: ...
+    def delete_task(self, task_id: str) -> None: ...
+
+    # Notifications
+    def find_user_id_by_email(self, email: str) -> str | None: ...
+    def list_notifications(
+        self, recipient_id: str, *, unread_only: bool = False, limit: int = 50
+    ) -> list[dict[str, Any]]: ...
+    def count_unread_notifications(self, recipient_id: str) -> int: ...
+    def get_notification(self, notification_id: str) -> dict[str, Any] | None: ...
+    def create_notification(
+        self,
+        recipient_id: str,
+        workspace_id: str | None,
+        actor_id: str | None,
+        notification_type: str,
+        title: str,
+        body: str,
+        metadata: dict[str, Any],
+    ) -> dict[str, Any]: ...
+    def mark_notification_read(self, notification_id: str) -> dict[str, Any]: ...
+    def mark_all_notifications_read(self, recipient_id: str) -> None: ...
 
 
 class SupabaseRepository:
@@ -380,29 +425,56 @@ class SupabaseRepository:
             return None
         return self.get_chat_message_by_client_id(workspace_id, sender_id, client_message_id)
 
-    # --- Documents ---
-    def list_documents(self, workspace_id: str) -> list[dict[str, Any]]:
-        res = (
+    # --- Documents & Notes ---
+    def _hydrate_document(self, row: dict[str, Any]) -> dict[str, Any]:
+        doc = dict(row)
+        doc.pop("yjs_state", None)
+        creator = doc.pop("creator", None) or {}
+        editor = doc.pop("editor", None) or {}
+        doc.setdefault("doc_type", "code")
+        doc["created_by_username"] = creator.get("username") or doc.get("created_by_username")
+        doc["last_edited_by_username"] = editor.get("username") or doc.get("last_edited_by_username")
+        return doc
+
+    def list_documents(
+        self, workspace_id: str, *, doc_type: str | None = None
+    ) -> list[dict[str, Any]]:
+        query = (
             self._client.table("documents")
-            .select("id, workspace_id, title, language, created_by, created_at, updated_at")
+            .select(
+                "id, workspace_id, title, doc_type, language, created_by, last_edited_by, created_at, updated_at, "
+                "creator:profiles!documents_created_by_fkey(username), "
+                "editor:profiles!documents_last_edited_by_fkey(username)"
+            )
             .eq("workspace_id", workspace_id)
-            .order("updated_at", desc=True)
-            .execute()
         )
-        return list(res.data or [])
+        if doc_type is not None:
+            query = query.eq("doc_type", doc_type)
+        res = query.order("updated_at", desc=True).execute()
+        return [self._hydrate_document(row) for row in (res.data or [])]
 
     def get_document(self, document_id: str) -> dict[str, Any] | None:
         res = (
             self._client.table("documents")
-            .select("id, workspace_id, title, language, created_by, created_at, updated_at")
+            .select(
+                "id, workspace_id, title, doc_type, language, created_by, last_edited_by, created_at, updated_at, "
+                "creator:profiles!documents_created_by_fkey(username), "
+                "editor:profiles!documents_last_edited_by_fkey(username)"
+            )
             .eq("id", document_id)
             .limit(1)
             .execute()
         )
-        return res.data[0] if res.data else None
+        return self._hydrate_document(res.data[0]) if res.data else None
 
     def create_document(
-        self, workspace_id: str, title: str, language: str, created_by: str
+        self,
+        workspace_id: str,
+        title: str,
+        language: str,
+        created_by: str,
+        *,
+        doc_type: str = "code",
     ) -> dict[str, Any]:
         res = (
             self._client.table("documents")
@@ -410,26 +482,195 @@ class SupabaseRepository:
                 {
                     "workspace_id": workspace_id,
                     "title": title,
+                    "doc_type": doc_type,
                     "language": language,
+                    "created_by": created_by,
+                    "last_edited_by": created_by,
+                }
+            )
+            .execute()
+        )
+        created = res.data[0]
+        hydrated = self.get_document(created["id"])
+        return hydrated if hydrated is not None else self._hydrate_document(created)
+
+    def update_document(self, document_id: str, updates: dict[str, Any]) -> dict[str, Any]:
+        self._client.table("documents").update(updates).eq("id", document_id).execute()
+        hydrated = self.get_document(document_id)
+        assert hydrated is not None
+        return hydrated
+
+    def delete_document(self, document_id: str) -> None:
+        self._client.table("documents").delete().eq("id", document_id).execute()
+
+    # --- Tasks ---
+    def _hydrate_task(self, row: dict[str, Any]) -> dict[str, Any]:
+        task = dict(row)
+        assignee = task.pop("assignee", None) or {}
+        task["assignee_username"] = assignee.get("username") or task.get("assignee_username")
+        return task
+
+    def list_tasks(self, workspace_id: str) -> list[dict[str, Any]]:
+        res = (
+            self._client.table("tasks")
+            .select("*, assignee:profiles!tasks_assignee_id_fkey(username)")
+            .eq("workspace_id", workspace_id)
+            .order("position", desc=False)
+            .order("created_at", desc=False)
+            .execute()
+        )
+        return [self._hydrate_task(row) for row in (res.data or [])]
+
+    def get_task(self, task_id: str) -> dict[str, Any] | None:
+        res = (
+            self._client.table("tasks")
+            .select("*, assignee:profiles!tasks_assignee_id_fkey(username)")
+            .eq("id", task_id)
+            .limit(1)
+            .execute()
+        )
+        return self._hydrate_task(res.data[0]) if res.data else None
+
+    def create_task(
+        self,
+        workspace_id: str,
+        title: str,
+        description: str,
+        status: str,
+        priority: str,
+        due_date: str | None,
+        assignee_id: str | None,
+        created_by: str,
+    ) -> dict[str, Any]:
+        res = (
+            self._client.table("tasks")
+            .insert(
+                {
+                    "workspace_id": workspace_id,
+                    "title": title,
+                    "description": description,
+                    "status": status,
+                    "priority": priority,
+                    "due_date": due_date,
+                    "assignee_id": assignee_id,
                     "created_by": created_by,
                 }
             )
             .execute()
         )
-        row = res.data[0]
-        row.pop("yjs_state", None)
-        return row
+        created = res.data[0]
+        hydrated = self.get_task(created["id"])
+        return hydrated if hydrated is not None else self._hydrate_task(created)
 
-    def update_document(self, document_id: str, updates: dict[str, Any]) -> dict[str, Any]:
+    def update_task(self, task_id: str, updates: dict[str, Any]) -> dict[str, Any]:
+        self._client.table("tasks").update(updates).eq("id", task_id).execute()
+        hydrated = self.get_task(task_id)
+        assert hydrated is not None
+        return hydrated
+
+    def delete_task(self, task_id: str) -> None:
+        self._client.table("tasks").delete().eq("id", task_id).execute()
+
+    # --- Notifications ---
+    def _hydrate_notification(self, row: dict[str, Any]) -> dict[str, Any]:
+        item = dict(row)
+        actor = item.pop("actor", None) or {}
+        item["actor_username"] = actor.get("username") or item.get("actor_username")
+        return item
+
+    def find_user_id_by_email(self, email: str) -> str | None:
+        res = self._client.rpc(
+            "find_profile_id_by_email", {"target_email": email.strip().lower()}
+        ).execute()
+        if isinstance(res.data, str) and res.data:
+            return res.data
+        return None
+
+    def list_notifications(
+        self, recipient_id: str, *, unread_only: bool = False, limit: int = 50
+    ) -> list[dict[str, Any]]:
+        query = (
+            self._client.table("notifications")
+            .select("*, actor:profiles!notifications_actor_id_fkey(username)")
+            .eq("recipient_id", recipient_id)
+        )
+        if unread_only:
+            query = query.eq("is_read", False)
+        res = query.order("created_at", desc=True).limit(limit).execute()
+        return [self._hydrate_notification(row) for row in (res.data or [])]
+
+    def count_unread_notifications(self, recipient_id: str) -> int:
         res = (
-            self._client.table("documents")
-            .update(updates)
-            .eq("id", document_id)
+            self._client.table("notifications")
+            .select("id", count="exact")
+            .eq("recipient_id", recipient_id)
+            .eq("is_read", False)
             .execute()
         )
-        row = res.data[0]
-        row.pop("yjs_state", None)
-        return row
+        if getattr(res, "count", None) is not None:
+            return int(res.count)
+        return len(res.data or [])
 
-    def delete_document(self, document_id: str) -> None:
-        self._client.table("documents").delete().eq("id", document_id).execute()
+    def get_notification(self, notification_id: str) -> dict[str, Any] | None:
+        res = (
+            self._client.table("notifications")
+            .select("*, actor:profiles!notifications_actor_id_fkey(username)")
+            .eq("id", notification_id)
+            .limit(1)
+            .execute()
+        )
+        return self._hydrate_notification(res.data[0]) if res.data else None
+
+    def create_notification(
+        self,
+        recipient_id: str,
+        workspace_id: str | None,
+        actor_id: str | None,
+        notification_type: str,
+        title: str,
+        body: str,
+        metadata: dict[str, Any],
+    ) -> dict[str, Any]:
+        res = (
+            self._client.table("notifications")
+            .insert(
+                {
+                    "recipient_id": recipient_id,
+                    "workspace_id": workspace_id,
+                    "actor_id": actor_id,
+                    "type": notification_type,
+                    "title": title,
+                    "body": body,
+                    "metadata": metadata,
+                    "is_read": False,
+                }
+            )
+            .execute()
+        )
+        created = res.data[0]
+        hydrated = self.get_notification(created["id"])
+        return hydrated if hydrated is not None else self._hydrate_notification(created)
+
+    def mark_notification_read(self, notification_id: str) -> dict[str, Any]:
+        from datetime import datetime, timezone
+
+        (
+            self._client.table("notifications")
+            .update({"is_read": True, "read_at": datetime.now(timezone.utc).isoformat()})
+            .eq("id", notification_id)
+            .execute()
+        )
+        hydrated = self.get_notification(notification_id)
+        assert hydrated is not None
+        return hydrated
+
+    def mark_all_notifications_read(self, recipient_id: str) -> None:
+        from datetime import datetime, timezone
+
+        (
+            self._client.table("notifications")
+            .update({"is_read": True, "read_at": datetime.now(timezone.utc).isoformat()})
+            .eq("recipient_id", recipient_id)
+            .eq("is_read", False)
+            .execute()
+        )

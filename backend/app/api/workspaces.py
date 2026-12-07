@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Response, status
 
-from app.api.deps import get_repository
+from app.api.deps import get_notification_service, get_repository
 from app.core.supabase import AuthenticatedUser, get_current_user
 from app.schemas.workspace import (
     MemberRoleUpdateRequest,
@@ -14,6 +14,7 @@ from app.schemas.workspace import (
     WorkspaceResponse,
     WorkspaceUpdateRequest,
 )
+from app.services.notification_service import NotificationService
 from app.services.repository import DataRepository
 from app.services.workspace_service import WorkspaceService
 
@@ -88,17 +89,28 @@ def list_workspace_members(
 
 
 @router.patch("/{workspace_id}/members/{member_user_id}", response_model=WorkspaceMemberResponse)
-def update_member_role(
+async def update_member_role(
     workspace_id: UUID,
     member_user_id: UUID,
     payload: MemberRoleUpdateRequest,
     current_user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     service: Annotated[WorkspaceService, Depends(get_workspace_service)],
+    notifications: Annotated[NotificationService, Depends(get_notification_service)],
 ) -> WorkspaceMemberResponse:
     """Change a member's role between admin and member (owner only)."""
-    return service.update_member_role(
+    updated = service.update_member_role(
         str(workspace_id), current_user, str(member_user_id), payload.role
     )
+    await notifications.notify_user(
+        recipient_id=str(member_user_id),
+        notification_type="workspace_activity",
+        title="Workspace role updated",
+        body=f"Your role was updated to {payload.role}.",
+        workspace_id=str(workspace_id),
+        actor_id=current_user.id,
+        metadata={"workspace_id": str(workspace_id), "path": f"/workspaces/{workspace_id}"},
+    )
+    return updated
 
 
 @router.delete("/{workspace_id}/members/{member_user_id}", status_code=status.HTTP_204_NO_CONTENT)

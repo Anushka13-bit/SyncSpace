@@ -3,7 +3,7 @@ import { Database } from "@hocuspocus/extension-database";
 
 export interface DocumentStore {
   fetch(documentName: string): Promise<Uint8Array | null>;
-  store(documentName: string, state: Uint8Array): Promise<void>;
+  store(documentName: string, state: Uint8Array, lastEditedBy?: string): Promise<void>;
 }
 
 export interface CollaboratorContext {
@@ -34,6 +34,7 @@ export function createCollaborationServer(
   options: CollaborationServerOptions = {}
 ): Server {
   const extensions: Extension[] = [];
+  const lastEditorByDoc = new Map<string, string>();
 
   if (options.documentStore) {
     const store = options.documentStore;
@@ -41,7 +42,7 @@ export function createCollaborationServer(
       new Database({
         fetch: async ({ documentName }) => store.fetch(documentName),
         store: async ({ documentName, state }) => {
-          await store.store(documentName, state);
+          await store.store(documentName, state, lastEditorByDoc.get(documentName));
         },
       })
     );
@@ -53,7 +54,7 @@ export function createCollaborationServer(
 
   return new Server({
     name: options.name ?? "syncspace-collaboration-server",
-    address: options.host ?? "0.0.0.0",
+    address: configOrDefault(options.host, "0.0.0.0"),
     port: options.port ?? 1234,
     quiet: options.quiet ?? false,
     extensions,
@@ -67,5 +68,18 @@ export function createCollaborationServer(
       });
       return { user: context };
     },
+    async onChange(data) {
+      const user = (data.context as { user?: CollaboratorContext } | undefined)?.user;
+      if (user?.userId) {
+        lastEditorByDoc.set(data.documentName, user.userId);
+      }
+    },
+    async afterUnloadDocument(data) {
+      lastEditorByDoc.delete(data.documentName);
+    },
   });
+}
+
+function configOrDefault(value: string | undefined, fallback: string): string {
+  return value ?? fallback;
 }

@@ -2,7 +2,9 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import { AuthProvider } from "./context/AuthContext";
+import { DocumentEditorPage } from "./pages/DocumentEditorPage";
 import { LoginPage } from "./pages/LoginPage";
+import { NoteEditorPage } from "./pages/NoteEditorPage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { WorkspaceDetailPage } from "./pages/WorkspaceDetailPage";
@@ -22,6 +24,14 @@ export function App() {
               <Route
                 path="/workspaces/:workspaceId"
                 element={<WorkspaceDetailPage />}
+              />
+              <Route
+                path="/workspaces/:workspaceId/documents/:documentId"
+                element={<DocumentEditorPage />}
+              />
+              <Route
+                path="/workspaces/:workspaceId/notes/:noteId"
+                element={<NoteEditorPage />}
               />
               <Route path="/profile" element={<ProfilePage />} />
             </Route>

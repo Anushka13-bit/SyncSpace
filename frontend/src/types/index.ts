@@ -57,3 +57,29 @@ export interface WorkspaceInvitation {
   created_at: string;
   updated_at: string;
 }
+
+export type DocumentType = "code" | "note";
+
+export type DocumentLanguage =
+  | "typescript"
+  | "javascript"
+  | "python"
+  | "json"
+  | "html"
+  | "css"
+  | "markdown"
+  | "plaintext";
+
+export interface WorkspaceDocument {
+  id: string;
+  workspace_id: string;
+  title: string;
+  doc_type: DocumentType;
+  language: DocumentLanguage;
+  created_by: string;
+  created_by_username?: string | null;
+  last_edited_by?: string | null;
+  last_edited_by_username?: string | null;
+  created_at: string;
+  updated_at: string;
+}

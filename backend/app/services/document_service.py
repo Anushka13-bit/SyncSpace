@@ -1,4 +1,4 @@
-"""Domain service for workspace code documents and collaboration access checks."""
+"""Domain service for workspace code documents, rich-text notes, and access checks."""
 
 from typing import Any
 
@@ -9,6 +9,7 @@ from app.schemas.document import (
     DocumentCollabAccessResponse,
     DocumentCreateRequest,
     DocumentResponse,
+    DocumentType,
     DocumentUpdateRequest,
 )
 from app.services.profile_service import ProfileService
@@ -17,7 +18,7 @@ from app.services.workspace_service import WorkspaceService
 
 
 class DocumentService:
-    """Manages collaborative document metadata and permission enforcement."""
+    """Manages collaborative documents/notes metadata and permission enforcement."""
 
     def __init__(self, repo: DataRepository) -> None:
         self._repo = repo
@@ -25,7 +26,10 @@ class DocumentService:
         self._profiles = ProfileService(repo)
 
     def _get_document_or_404(
-        self, document_id: str, expected_workspace_id: str | None = None
+        self,
+        document_id: str,
+        expected_workspace_id: str | None = None,
+        expected_doc_type: DocumentType | None = None,
     ) -> dict[str, Any]:
         doc = self._repo.get_document(document_id)
         if doc is None:
@@ -38,13 +42,22 @@ class DocumentService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Document not found in this workspace.",
             )
+        if expected_doc_type is not None and doc.get("doc_type", "code") != expected_doc_type:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"{expected_doc_type.capitalize()} not found.",
+            )
         return doc
 
     def list_documents(
-        self, workspace_id: str, user: AuthenticatedUser
+        self,
+        workspace_id: str,
+        user: AuthenticatedUser,
+        *,
+        doc_type: DocumentType | None = None,
     ) -> list[DocumentResponse]:
         self._workspaces._require_member(workspace_id, user.id)
-        rows = self._repo.list_documents(workspace_id)
+        rows = self._repo.list_documents(workspace_id, doc_type=doc_type)
         return [DocumentResponse(**row) for row in rows]
 
     def create_document(
@@ -60,14 +73,20 @@ class DocumentService:
             title=payload.title,
             language=payload.language,
             created_by=user.id,
+            doc_type=payload.doc_type,
         )
         return DocumentResponse(**created)
 
     def get_document(
-        self, workspace_id: str, document_id: str, user: AuthenticatedUser
+        self,
+        workspace_id: str,
+        document_id: str,
+        user: AuthenticatedUser,
+        *,
+        expected_doc_type: DocumentType | None = None,
     ) -> DocumentResponse:
         self._workspaces._require_member(workspace_id, user.id)
-        doc = self._get_document_or_404(document_id, workspace_id)
+        doc = self._get_document_or_404(document_id, workspace_id, expected_doc_type)
         return DocumentResponse(**doc)
 
     def update_document(
@@ -76,9 +95,11 @@ class DocumentService:
         document_id: str,
         user: AuthenticatedUser,
         payload: DocumentUpdateRequest,
+        *,
+        expected_doc_type: DocumentType | None = None,
     ) -> DocumentResponse:
         self._workspaces._require_member(workspace_id, user.id)
-        self._get_document_or_404(document_id, workspace_id)
+        self._get_document_or_404(document_id, workspace_id, expected_doc_type)
 
         updates: dict[str, Any] = {}
         if payload.title is not None:
@@ -92,14 +113,20 @@ class DocumentService:
                 detail="No document fields provided to update.",
             )
 
+        updates["last_edited_by"] = user.id
         updated = self._repo.update_document(document_id, updates)
         return DocumentResponse(**updated)
 
     def delete_document(
-        self, workspace_id: str, document_id: str, user: AuthenticatedUser
+        self,
+        workspace_id: str,
+        document_id: str,
+        user: AuthenticatedUser,
+        *,
+        expected_doc_type: DocumentType | None = None,
     ) -> None:
         _, member = self._workspaces._require_member(workspace_id, user.id)
-        doc = self._get_document_or_404(document_id, workspace_id)
+        doc = self._get_document_or_404(document_id, workspace_id, expected_doc_type)
 
         if doc["created_by"] != user.id and member["role"] not in {"owner", "admin"}:
             raise HTTPException(
@@ -127,6 +154,7 @@ class DocumentService:
             avatar_url=profile.avatar_url,
             workspace_id=workspace_id,
             document_id=str(doc["id"]),
+            doc_type=doc.get("doc_type", "code"),
             role=member["role"],
             can_edit=True,
         )

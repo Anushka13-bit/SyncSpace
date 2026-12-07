@@ -163,7 +163,7 @@ describe("Yjs + Hocuspocus collaboration", () => {
 
     try {
       await waitForCondition(() => Boolean(authFailureReason) && goodProvider.isSynced);
-      expect(authFailureReason).toContain("not a member");
+      expect(authFailureReason).toBe("permission-denied");
       expect(goodProvider.isSynced).toBe(true);
     } finally {
       badProvider.destroy();
@@ -198,8 +198,8 @@ describe("Yjs + Hocuspocus collaboration", () => {
 
     await waitForCondition(() => providerA.isSynced);
     docA.getText("monaco").insert(0, "export const version = 1;\n");
-    await waitForCondition(async () => false).catch(() => {});
-    // Disconnect client A so Hocuspocus flushes onStoreDocument before destroying server1
+    // Wait briefly for update to reach server1, then disconnect so Hocuspocus flushes onStoreDocument
+    await new Promise((r) => setTimeout(r, 100));
     providerA.disconnect();
     await new Promise((r) => setTimeout(r, 150));
     await server1.destroy();
@@ -274,5 +274,96 @@ describe("Yjs + Hocuspocus collaboration", () => {
       documentId: docId,
     });
     expect(() => parseDocumentTarget("not-a-uuid")).toThrow(/invalid/i);
+  });
+
+  it("synchronizes and persists Y.XmlFragment rich-text notes over the same Hocuspocus server", async () => {
+    const store = new InMemoryPgStore();
+    const noteName =
+      "workspace:11111111-1111-1111-1111-111111111111:doc:44444444-4444-4444-4444-444444444444";
+
+    const server1 = createCollaborationServer({
+      host: "127.0.0.1",
+      port: 0,
+      quiet: true,
+      documentStore: store,
+    });
+    await server1.listen();
+
+    const docA = new Y.Doc();
+    const docB = new Y.Doc();
+    const url1 = `ws://127.0.0.1:${server1.address.port}`;
+
+    const providerA = new HocuspocusProvider({
+      url: url1,
+      name: noteName,
+      document: docA,
+      WebSocketPolyfill: WebSocket as unknown as typeof globalThis.WebSocket,
+    });
+    const providerB = new HocuspocusProvider({
+      url: url1,
+      name: noteName,
+      document: docB,
+      WebSocketPolyfill: WebSocket as unknown as typeof globalThis.WebSocket,
+    });
+
+    await waitForCondition(() => providerA.isSynced && providerB.isSynced);
+
+    // Tiptap stores ProseMirror nodes inside Y.XmlFragment("default")
+    const fragA = docA.getXmlFragment("default");
+    const fragB = docB.getXmlFragment("default");
+
+    docA.transact(() => {
+      const heading = new Y.XmlElement("heading");
+      heading.setAttribute("level", "1" as unknown as string);
+      heading.insert(0, [new Y.XmlText("Meeting Notes")]);
+      fragA.insert(0, [heading]);
+    });
+    docB.transact(() => {
+      const para = new Y.XmlElement("paragraph");
+      para.insert(0, [new Y.XmlText("Action items")]);
+      fragB.insert(fragB.length, [para]);
+    });
+
+    await waitForCondition(
+      () =>
+        fragA.toString() === fragB.toString() &&
+        fragA.toString().includes("Meeting Notes") &&
+        fragA.toString().includes("Action items")
+    );
+
+    providerA.destroy();
+    providerB.destroy();
+    await new Promise((r) => setTimeout(r, 100));
+    await server1.destroy();
+
+    // Restart server and verify persisted XmlFragment loads cleanly
+    const server2 = createCollaborationServer({
+      host: "127.0.0.1",
+      port: 0,
+      quiet: true,
+      documentStore: store,
+    });
+    await server2.listen();
+
+    const docC = new Y.Doc();
+    const providerC = new HocuspocusProvider({
+      url: `ws://127.0.0.1:${server2.address.port}`,
+      name: noteName,
+      document: docC,
+      WebSocketPolyfill: WebSocket as unknown as typeof globalThis.WebSocket,
+    });
+
+    try {
+      await waitForCondition(() => providerC.isSynced);
+      const xml = docC.getXmlFragment("default").toString();
+      expect(xml).toContain("Meeting Notes");
+      expect(xml).toContain("Action items");
+    } finally {
+      providerC.destroy();
+      docA.destroy();
+      docB.destroy();
+      docC.destroy();
+      await server2.destroy();
+    }
   });
 });

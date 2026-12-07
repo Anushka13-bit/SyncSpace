@@ -23,7 +23,11 @@ function renderWorkspaceDetail(role: "owner" | "admin" | "member") {
         { status: 200, headers: { "Content-Type": "application/json" } }
       );
     }
-    if (url.includes("/messages")) {
+    if (
+      url.includes("/messages") ||
+      url.includes("/documents") ||
+      url.endsWith("/notes")
+    ) {
       return new Response(JSON.stringify([]), {
         status: 200,
         headers: { "Content-Type": "application/json" },

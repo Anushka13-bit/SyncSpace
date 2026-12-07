@@ -9,27 +9,34 @@ from app.api.chat import router as chat_router
 from app.api.documents import router as documents_router
 from app.api.health import router as health_router
 from app.api.invitations import router as invitations_router
+from app.api.notifications import router as notifications_router
 from app.api.profiles import router as profiles_router
+from app.api.tasks import router as tasks_router
 from app.api.workspaces import router as workspaces_router
 from app.api.ws_chat import router as chat_ws_router
 from app.core.config import get_settings
 from app.core.pubsub import create_bus
 from app.services.chat_hub import ChatHub
+from app.services.notification_hub import NotificationHub
 
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
-    """Connect the chat hub to Redis Pub/Sub (or an in-process fallback)."""
+    """Connect chat and notification hubs to Redis Pub/Sub (or an in-process fallback)."""
     settings = get_settings()
     bus = await create_bus(settings.redis_url)
-    hub = ChatHub(bus)
-    await hub.start()
-    application.state.chat_hub = hub
+    chat_hub = ChatHub(bus)
+    notification_hub = NotificationHub(bus)
+    await chat_hub.start()
+    await notification_hub.start()
+    application.state.chat_hub = chat_hub
+    application.state.notification_hub = notification_hub
     application.state.chat_bus = bus
     try:
         yield
     finally:
-        await hub.close()
+        await chat_hub.close()
+        await notification_hub.close()
         await bus.close()
 
 
@@ -59,6 +66,8 @@ def create_app() -> FastAPI:
     application.include_router(chat_router)
     application.include_router(chat_ws_router)
     application.include_router(documents_router)
+    application.include_router(tasks_router)
+    application.include_router(notifications_router)
     return application
 
 

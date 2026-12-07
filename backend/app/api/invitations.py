@@ -5,9 +5,11 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, status
 
-from app.api.deps import get_repository
+from app.api.deps import get_notification_service, get_repository
 from app.core.supabase import AuthenticatedUser, get_current_user
 from app.schemas.workspace import InvitationCreateRequest, InvitationResponse
+from app.services.notification_service import NotificationService
+from app.services.profile_service import ProfileService
 from app.services.repository import DataRepository
 from app.services.workspace_service import WorkspaceService
 
@@ -64,14 +66,27 @@ def list_workspace_invitations(
     response_model=InvitationResponse,
     status_code=status.HTTP_201_CREATED,
 )
-def create_workspace_invitation(
+async def create_workspace_invitation(
     workspace_id: UUID,
     payload: InvitationCreateRequest,
     current_user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     service: Annotated[WorkspaceService, Depends(get_workspace_service)],
+    notifications: Annotated[NotificationService, Depends(get_notification_service)],
+    repo: Annotated[DataRepository, Depends(get_repository)],
 ) -> InvitationResponse:
-    """Invite a user by email to join a workspace with an assigned role."""
-    return service.create_invitation(str(workspace_id), current_user, payload)
+    """Invite a user by email to join a workspace and notify them if registered."""
+    invitation = service.create_invitation(str(workspace_id), current_user, payload)
+    actor = ProfileService(repo).get_or_create_profile(current_user)
+    await notifications.notify_invitation_by_email(
+        invitee_email=invitation.invitee_email,
+        workspace_id=str(workspace_id),
+        workspace_name=invitation.workspace_name or "Workspace",
+        actor_id=current_user.id,
+        actor_username=actor.username,
+        invitation_id=invitation.id,
+        role=invitation.role,
+    )
+    return invitation
 
 
 @router.delete(

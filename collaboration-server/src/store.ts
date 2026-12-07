@@ -43,11 +43,22 @@ export class SupabaseDocumentStore implements DocumentStore {
     return decodePgBytea(data?.yjs_state as string | null | undefined);
   }
 
-  async store(documentName: string, state: Uint8Array): Promise<void> {
+  async store(
+    documentName: string,
+    state: Uint8Array,
+    lastEditedBy?: string
+  ): Promise<void> {
     const { workspaceId, documentId } = parseDocumentTarget(documentName);
+    const payload: Record<string, string> = {
+      yjs_state: encodePgBytea(state),
+    };
+    if (lastEditedBy && lastEditedBy !== "anonymous") {
+      payload.last_edited_by = lastEditedBy;
+    }
+
     let query = this.client
       .from("documents")
-      .update({ yjs_state: encodePgBytea(state) })
+      .update(payload)
       .eq("id", documentId);
 
     if (workspaceId) {
